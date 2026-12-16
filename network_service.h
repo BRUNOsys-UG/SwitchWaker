@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SwitchWaker — original project concept and development: Benedikt Hübschen (BRUNOsys).
+// See NOTICE for third-party HID attribution and prior Apache-2.0 grants.
 #pragma once
 #include <atomic>
 #include <ESPmDNS.h>
@@ -29,7 +32,7 @@ static String networkStatusJson() {
   return s;
 }
 static String networkHtml() {
-  String s = "<details class='panel' id='network-panel'><summary>Network &amp; MQTT</summary><p id='network-status' class='network-summary hint'>Loading network status...</p><form method='post' action='/network' data-success='Network settings saved.'>";
+  String s = "<details class='panel' id='network-panel'><summary>Network &amp; MQTT</summary><p id='network-status' class='network-summary hint'>Loading network status...</p><p class='hint'>Use a trusted, isolated LAN. HTTP and MQTT are unencrypted, the portal has no authentication and the setup Wi-Fi password is public. Do not expose them to the internet.</p><form method='post' action='/network' data-success='Network settings saved.'>";
   s += String("<label>Wi-Fi mode<select name='mode'><option value='ap'") + (!g_network.sta ? " selected" : "") + ">Access Point</option><option value='sta'" + (g_network.sta ? " selected" : "") + ">Station</option></select></label>";
   s += "<div id='sta-fields'>";
   s += String("<label>SSID<input name='ssid' maxlength='32' value=\"") + escapeHtml(g_network.ssid) + "\"></label>";
@@ -43,7 +46,7 @@ static String networkHtml() {
   s += String("<label>Username<input name='username' maxlength='128' value=\"") + escapeHtml(g_network.username) + "\"></label>";
   s += "<label>MQTT password<input type='password' name='mqtt_password' maxlength='128' autocomplete='new-password'></label><label>Clear saved MQTT password<input type='checkbox' name='clear_mqtt'></label>";
   s += String("<label>Home Assistant discovery<input type='checkbox' name='discovery'") + (g_network.discovery ? " checked" : "") + "></label>";
-  s += String("<details class='diagnostics'><summary>MQTT connection details</summary><p>Topic: <code>") + g_topic + "</code><br>MQTT requires a connected home Wi-Fi network. HTTP and MQTT are unencrypted; use a trusted LAN.</p></details></div>";
+  s += String("<details class='diagnostics'><summary>MQTT connection details</summary><p>Topic: <code>") + g_topic + "</code><br>MQTT requires a connected home Wi-Fi network. Do not publish retained commands.</p></details></div>";
   s += "<p class='hint'>Leave password fields blank to keep saved passwords.</p><button class='save'>Save network settings</button></form><p class='hint'>Wi-Fi changes restart SwitchWaker. If the connection fails, its setup Wi-Fi returns after 30 seconds.</p></details>";
   return s;
 }
@@ -102,7 +105,7 @@ static void publishDiscovery(bool enable) {
     const String key = g_device_id + "_" + a.id;
     const String topic = String("homeassistant/button/") + key + "/config";
     if (!enable) { mqttPublish(topic, "", true); continue; }
-    String data = String("{\"name\":\"") + (a.action == NetworkAction::Wake ? "Wake and Unlock" : a.name) + "\",\"unique_id\":\"" + key +
+    String data = String("{\"name\":\"") + a.name + "\",\"unique_id\":\"" + key +
         "\",\"command_topic\":\"" + g_command_topic + "\",\"payload_press\":\"" + a.id + "\",\"qos\":0,\"retain\":false,\"availability_topic\":\"" + g_availability_topic +
         "\",\"device\":{\"identifiers\":[\"" + g_device_id + "\"],\"name\":\"SwitchWaker\",\"manufacturer\":\"BRUNOsys\",\"model\":\"SwitchWaker\"}}";
     mqttPublish(topic, data.c_str(), true);

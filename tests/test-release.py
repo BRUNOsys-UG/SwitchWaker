@@ -41,6 +41,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert (target / 'SwitchWaker-full.bin').read_bytes() == image
         assert json.loads((target / 'manifest.json').read_text())['builds'] == [{'chipFamily': 'ESP32', 'parts': [{'path': 'SwitchWaker-full.bin', 'offset': 0}]}]
         assert json.loads((site / 'firmware.json').read_text())['app_offset'] == '0x10000'
+        for source, name in [('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE'), ('LICENSES/Apache-2.0.txt', 'LICENSE-APACHE-2.0.txt')]:
+            assert (target / name).read_bytes() == (ROOT / source).read_bytes()
+        notes = (target / 'RELEASE_NOTES.md').read_text()
+        assert label in notes and 'does not independently wake' in notes
+        assert 'https://github.com/BRUNOsys-UG/SwitchWaker/tree/' + 'a' * 40 in notes
         for line in (dist / 'SHA256SUMS.txt').read_text().splitlines():
             digest, name = line.split('  ')
             assert hashlib.sha256((target / name).read_bytes()).hexdigest() == digest

@@ -53,6 +53,14 @@ def package(build, merged, dist, site, version, repository, commit):
     write_json(dist / 'manifest.json', {'name': 'SwitchWaker', 'version': version,
         'new_install_prompt_erase': True, 'builds': [{'chipFamily': 'ESP32',
         'parts': [{'path': 'SwitchWaker-full.bin', 'offset': 0}]}]})
+    for source, name in [('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE'),
+                         ('LICENSES/Apache-2.0.txt', 'LICENSE-APACHE-2.0.txt')]:
+        shutil.copyfile(ROOT / source, dist / name)
+    source_url = f'https://github.com/{repository}/tree/{commit}'
+    notes = (ROOT / 'docs/RELEASE_NOTES.md').read_text(encoding='utf-8')
+    (dist / 'RELEASE_NOTES.md').write_text(
+        f'# SwitchWaker {label}\n\n{notes}\n'
+        f'**Exact build source:** [{commit}]({source_url})\n', encoding='utf-8')
     (dist / 'SHA256SUMS.txt').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n'
         for p in sorted(dist.iterdir()) if p.is_file()), encoding='utf-8')
     shutil.copytree(ROOT / 'web', site)

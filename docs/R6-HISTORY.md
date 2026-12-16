@@ -1,4 +1,6 @@
-# BRUNOsys - SwitchWaker (original Arduino recovery)
+# R6 recovery history
+
+> Historical development notes from the R3–R6 recovery builds. These do not describe the current firmware, installation workflow, or license. See [Development](DEVELOPMENT.md) and [NOTICE](../NOTICE).
 
 This recovery build uses the original Arduino sketch from `Archiv.zip` with Arduino-ESP32 4.0.0 compiled from source as an ESP-IDF 6.1.1 component. This enables Classic Bluetooth HID, which was disabled in the installed precompiled Arduino SDK. The original controller implementation is preserved, including all HID data, callbacks, identity, pairing state and HTTP endpoints. The R3 recovery experiment additionally sends neutral input reports immediately after HID connection, before report mode is enabled, and logs incoming output reports (except rumble-only ID 0x10). Otherwise, only the Bluetooth memory retention include/override, explicit random header, and five C++ aggregate initializers have been adapted.
 
@@ -38,7 +40,7 @@ This is the original manual HTTP-controlled firmware. No new captive portal, aut
 
 References: [Arduino as an ESP-IDF component](https://docs.espressif.com/projects/arduino-esp32/en/latest/esp-idf_component.html), [Arduino 4.0.0 component dependencies](https://components.espressif.com/components/espressif/arduino-esp32/versions/4.0.0/dependencies), [ESP-IDF 6.1.1 configuration](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/api-reference/kconfig-reference.html).
 
-Apache-2.0; see LICENSE and NOTICE. Third-party protocol data provenance has not been independently established.
+The recovery builds originally listed Apache-2.0; see the current [NOTICE](../NOTICE) for the later HID source comparison and GPL-3.0 correction.
 
 ### R4: Device information correction
 

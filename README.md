@@ -1,6 +1,6 @@
 # BRUNOsys – SwitchWaker
 
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE) [![Firmware CI](https://github.com/BRUNOsys-UG/SwitchWaker/actions/workflows/firmware.yml/badge.svg)](https://github.com/BRUNOsys-UG/SwitchWaker/actions/workflows/firmware.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE) [![Firmware CI](https://github.com/BRUNOsys-UG/SwitchWaker/actions/workflows/firmware.yml/badge.svg)](https://github.com/BRUNOsys-UG/SwitchWaker/actions/workflows/firmware.yml)
 
 Automatically unlock a docked Nintendo Switch after restoring power to the dock. The console itself wakes briefly when dock power returns; SwitchWaker does not wake the console independently. An original ESP32 emulates a Pro Controller over Bluetooth Classic, sends a configurable HOME sequence, then disconnects to free the controller slot. Wi-Fi remains available for configuration and remote commands.
 
@@ -24,8 +24,8 @@ Use an original ESP32 with Bluetooth Classic and at least 4 MB flash (e.g. ESP32
 
 The power-cycle sequence is:
 
-1. Switch off power to the dock and ESP32 together.
-2. Restore power to both. The dock causes the console to wake briefly; the ESP32 boots.
+1. Switch off power to the dock and ESP32 together (for example, with a smart plug).
+2. Switch the smart plug or other external supply back on. Restored dock power causes the console to wake briefly; the ESP32 boots.
 3. SwitchWaker reconnects to the previously paired console and sends the configured HOME/unlock sequence.
 4. SwitchWaker disconnects from Bluetooth to free the controller slot. Wi-Fi remains available.
 
@@ -33,23 +33,31 @@ Pairing is required only during initial setup. USB is used for power only. The i
 
 **SwitchWaker is not an independent wake-from-sleep or cold-boot solution.** It does not switch the dock's power itself. Use an external switched power supply or smart plug for the power cycle. With constant power, the web interface and MQTT can request HOME/unlock or standby sequences, but they cannot guarantee a connection to a sleeping console. SwitchWaker does not read the console's power state or verify that the HOME menu is visible.
 
+## Install or update from your browser
+
+Use the [web installer](https://brunosys-ug.github.io/SwitchWaker/) in a desktop Chrome or Edge browser via HTTPS. Connect the ESP32 with a USB data cable. The installer uses [ESP Web Tools](https://esphome.github.io/esp-web-tools/) via unpkg and needs internet access. This is separate from the local offline configuration portal.
+
+**Connect & Install is for first installations or deliberate reinstalls.** The merged factory image at offset `0x0` includes padding across NVS; it can overwrite pairing and settings even if full-chip erase is not selected. To update an existing compatible SwitchWaker installation, use the app-only binary and command displayed on the installer, or build and flash without erasing. Back up important settings before flashing. There is no OTA update support.
+
+For a source build, see the [developer documentation](docs/DEVELOPMENT.md).
+
 ## Initial setup
 
-1. Flash the firmware using the browser installer or the build instructions below.
+1. Flash the firmware using the installation instructions above.
 2. Join Wi-Fi **`SwitchWaker`**, password **`switchhome`**. Open the captive portal or visit **`http://192.168.4.1/`**. HTTPS sites are not redirected.
 3. On the console, open **Controllers → Change Grip/Order**. In the portal, expand **Pairing & reset** and select **Start pairing**. Wait until the controller is recognized and the portal reports the saved pairing.
-4. Leave the Grip/Order screen. Configure **Wake settings** and test the HOME/unlock sequence using **Wake & unlock** while the console is awake and reachable. Test **Standby** only while the console is awake and unlocked.
+4. Leave the Grip/Order screen. Configure **Unlock settings** and test the HOME/unlock sequence using **Unlock** while the console is awake and reachable. Test **Standby** only while the console is awake and unlocked.
 5. Power-cycle the dock and ESP32 together to test automatic unlocking after the console wakes on power restoration. After the sequence, Bluetooth disconnects; the web interface stays available.
 
-The portal's Controller controls and Connection details are collapsed by default. A command acknowledgement means it was accepted by the adapter, not that the console actually performed it. The adapter stops accepting automatic Bluetooth reconnects after a completed sequence; a new command or power cycle reopens the connection.
+The portal's Controller controls and Connection details are collapsed by default. A command acknowledgement means it was accepted by the adapter, not that the console actually performed it. Unlock and Standby disconnect after their sequences; individual HOME and Reconnect commands do not. Use Disconnect to release the slot after those commands. The adapter stops accepting automatic Bluetooth reconnects after a completed sequence; a new command or power cycle reopens the connection.
 
-## Wake and standby settings
+## Unlock and standby settings
 
-Settings are saved in NVS and applied to the next sequence. Times are milliseconds. The portal uses the label **Wake** for the HOME/unlock sequence; this is not a standalone wake command.
+Settings are saved in NVS and applied to the next sequence. Times are milliseconds. Unlock sends the configured HOME sequence; it cannot independently wake a sleeping console.
 
-| Wake setting | Default | Range |
+| Unlock setting | Default | Range |
 |---|---:|---|
-| Automatic wake on boot | On | On/off |
+| Automatic unlock on boot | On | On/off |
 | Initial HOME press | On | On/off |
 | Unlock presses | 3 | 1 or 3 |
 | Initial delay | 700 | 0–10,000 |
@@ -70,21 +78,23 @@ Standby uses HOME long press, optional directional navigation, then A. Zero navi
 
 ## Wi-Fi and MQTT
 
+**Security:** HTTP and MQTT are unencrypted; the local web interface has no authentication and the setup AP password is public. Use only a trusted, isolated local network. Do not forward the portal or broker to the internet. MQTT credentials are stored in NVS and are not displayed in the portal.
+
 | Mode | Behavior |
 |---|---|
 | Access Point (default) | Local setup Wi-Fi and captive DNS; `192.168.4.1` |
 | Station (STA) | Joins your home Wi-Fi; AP and captive DNS are disabled |
-| STA failure | Falls back to the setup AP after 30 seconds without a connection |
+| STA failure | Falls back to the setup AP after 30 seconds without a connection; retry STA by restarting or saving network settings |
 
 Set SSID, Wi-Fi password and hostname in **Network & MQTT**. Saving changed Wi-Fi settings restarts the ESP32 without intentionally running the automatic HOME/unlock sequence. Rejoin your home Wi-Fi and open `http://switchwaker.local/` (or your configured hostname / router-assigned DHCP address). MQTT-only changes do not require a reboot. Empty password fields keep existing passwords unless the corresponding clear checkbox is selected.
 
-MQTT is disabled by default and operates only on a connected STA network. Enter a broker hostname/IP, port (default 1883), and optional credentials. Enable Home Assistant discovery separately if desired. Five MQTT buttons are registered: Wake and Unlock, HOME, Standby, Reconnect, Disconnect. The Wake and Unlock button requests the HOME/unlock sequence; it cannot independently wake a sleeping console.
+MQTT is disabled by default and operates only on a connected STA network. Enter a broker hostname/IP, port (default 1883), and optional credentials. Enable Home Assistant discovery separately if desired. Five MQTT buttons are registered: Unlock, HOME, Standby, Reconnect, Disconnect. The Unlock button requests the HOME sequence; it cannot independently wake a sleeping console.
 
 The device-specific base topic is shown in the portal: `switchwaker/switchwaker_<bluetooth-mac-without-colons>` (lowercase hexadecimal). For example:
 
 | Topic suffix | Purpose |
 |---|---|
-| `/command` | Publish `wake`, `home`, `standby`, `reconnect` or `disconnect` (non-retained) |
+| `/command` | Publish `wake` (Unlock), `home`, `standby`, `reconnect` or `disconnect` (non-retained) |
 | `/result` | Command acceptance or error (not retained) |
 | `/status` | Retained JSON: Bluetooth connection, pairing, reporting and sequence activity |
 | `/availability` | Retained `online`/`offline` |
@@ -95,64 +105,17 @@ Example (replace the base topic and broker):
 mosquitto_pub -h BROKER -t 'switchwaker/switchwaker_001122334455/command' -m wake
 ```
 
-The availability topic describes the ESP32's MQTT connection, not console power. Home Assistant uses buttons rather than an on/off switch. Discovery messages are removed from the previous broker when possible; if it is unreachable, stale entities may require manual cleanup.
-
-**Security:** HTTP and MQTT are unencrypted; the local web interface has no authentication and the setup AP password is public. Use only a trusted, isolated local network. Do not forward the portal or broker to the internet. MQTT credentials are stored in NVS and are not displayed in the portal. Do not publish retained commands.
+Do not publish retained commands. The availability topic describes the ESP32's MQTT connection, not console power. Home Assistant uses buttons rather than an on/off switch. Discovery messages are removed from the previous broker when possible; if it is unreachable, stale entities may require manual cleanup.
 
 ## Pairing and recovery
 
 - **Pair again** removes saved Bluetooth bonds and host address, retains timings and network settings, and restarts in pairing mode. Remove the old controller on the console if necessary.
-- **Factory reset** also resets wake, standby, Wi-Fi and MQTT settings. Rejoin the default AP after reboot. The stable Bluetooth MAC is retained.
+- **Factory reset** also resets unlock, standby, Wi-Fi and MQTT settings. Rejoin the default AP after reboot. The stable Bluetooth MAC is retained.
 - To suppress the automatic HOME/unlock sequence on a DevKit, hold BOOT (GPIO0) after the ESP32 starts, not while applying power/reset (that enters the serial bootloader).
 - Power cycling normally preserves settings. An app-only update or a compatible normal ESP-IDF flash preserves the NVS partition; a factory image can erase it.
 
-## Install or update from your browser
-
-Use the [web installer](https://brunosys-ug.github.io/SwitchWaker/) in a desktop Chrome or Edge browser via HTTPS. Connect the ESP32 with a USB data cable. The installer uses [ESP Web Tools](https://esphome.github.io/esp-web-tools/) via unpkg and needs internet access. This is separate from the local offline configuration portal.
-
-**Connect & Install is for first installations or deliberate reinstalls.** The merged factory image at offset `0x0` includes padding across NVS; it can overwrite pairing and settings even if full-chip erase is not selected. To update an existing compatible SwitchWaker installation, use the app-only binary and command displayed on the installer, or build and flash without erasing. Back up important settings before flashing. There is no OTA update support.
-
-## Build and flash from source
-
-Required: **ESP-IDF 6.1.1**, **Arduino-ESP32 4.0.0 as an ESP-IDF component**, ESP-MQTT 1.1.0, original ESP32. The component manager downloads the pinned dependencies; `dependencies.lock` records their resolution. A standard precompiled Arduino IDE core may lack Classic HID Device support and is not a supported build path.
-
-On macOS or Linux:
-
-```sh
-./build.sh
-./flash.sh --monitor
-# Explicit serial port, if autodetection is ambiguous:
-./flash.sh -p /dev/cu.usbserial-0001 --monitor
-# Reset generated SDK configuration or rebuild from scratch:
-./build.sh --reset-config --clean
-```
-
-Install and activate ESP-IDF with Espressif Installation Manager or the official toolchain. The scripts detect common 6.1.1 installation locations; set `SW_IDF_ACTIVATE=/path/to/activation.sh` or `IDF_PATH=/path/to/esp-idf` if necessary. `ESPPORT` or `SW_PORT` can select the serial port. Monitor speed is 115200. `flash.sh` builds first and never calls `erase-flash`.
-
-Manual commands in an activated ESP-IDF shell:
-
-```sh
-idf.py set-target esp32
-idf.py build
-idf.py -p /dev/ttyUSB0 flash monitor
-```
-
-The SDK defaults enable Classic HID Device, BR/EDR and a 1 kHz FreeRTOS tick. The 4 MB partition layout includes NVS at `0x9000` and a single factory app at `0x10000`. Do not change the partition layout when preserving existing settings.
-
-## Tests and limitations
-
-```sh
-bash tests/run.sh
-python3 tests/test-release.py
-# Optional browser test (Python Playwright + Chromium installed):
-python3 tests/test-portal.py --browser
-python3 tests/test-web-installer.py
-```
-
-Tests cover preserved R6 HID behavior, 48-byte replies, wake and standby timing, reconnect and reset guards, network/MQTT state, portal rendering and release packaging. Host tests use mocks and do not replace firmware and hardware testing. Verify fresh pairing, automatic unlocking across repeated dock power cycles, runtime HOME/unlock and standby while the console is reachable, slot release, AP fallback, factory reset, MQTT and HA discovery before publishing. The original controller emulation is the compatibility baseline; other console models/firmware versions are not certified.
-
 ## License and trademarks
 
-Copyright 2026 BRUNOsys. Original contributions are licensed under [Apache License 2.0](LICENSE); see [NOTICE](NOTICE). The inherited HID descriptor and protocol response data have not yet had their third-party provenance/license verified. Resolve this before public distribution. The project license does not override third-party rights.
+SwitchWaker — original project concept and development: **Benedikt Hübschen (BRUNOsys)**. The combined project is licensed under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). The inherited HID descriptor and response templates match [ESP32-Switch-Controller-Joycon](https://github.com/ghostside-net/ESP32-Switch-Controller-Joycon), licensed under GPL-3.0. See [NOTICE](NOTICE) for attribution, the exact source revision and retained Apache-2.0 license information.
 
 SwitchWaker is an independent project. It is not affiliated with, endorsed by, or sponsored by Nintendo. Nintendo Switch is a trademark of Nintendo. Names are used solely to identify compatibility.

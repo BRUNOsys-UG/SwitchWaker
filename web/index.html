@@ -16,9 +16,9 @@
     <header><div class="brand"><img src="power.svg" alt="" width="44" height="44"><div><small>BRUNOsys</small><strong>SwitchWaker</strong></div></div><span class="tag">ESP32 · Bluetooth Classic</span></header>
     <section class="hero">
       <p class="eyebrow">Web installer</p>
-      <h1>Power on.<br><span class="accent">Ready to play.</span></h1>
-      <p>Wake and unlock your docked Nintendo Switch automatically. Control it over local Wi-Fi, with optional MQTT and Home Assistant integration.</p>
-      <div class="flow" aria-label="Power on, unlock, disconnect"><span>Power on</span><b aria-hidden="true">→</b><span>Unlock</span><b aria-hidden="true">→</b><span>Disconnect</span></div>
+      <h1>Dock power restored.<br><span class="accent">Unlock automatically.</span></h1>
+      <p>When restored dock power wakes the console, SwitchWaker sends HOME to unlock it. It cannot wake a sleeping console independently. Control it over local Wi-Fi, with optional MQTT and Home Assistant integration.</p>
+      <div class="flow" aria-label="Dock power on, unlock, disconnect"><span>Dock power on</span><b aria-hidden="true">→</b><span>Unlock</span><b aria-hidden="true">→</b><span>Disconnect</span></div>
     </section>
     <section class="panel" aria-labelledby="install-title">
       <div class="panel-head"><h2 id="install-title">Install firmware</h2><span id="version" class="tag" role="status">Checking release…</span></div>
@@ -32,12 +32,12 @@
       <p id="status" role="status">Loading firmware information…</p>
       <noscript><p>JavaScript is required for browser installation. Use the <a href="https://github.com/BRUNOsys-UG/SwitchWaker/releases">GitHub releases</a> instead.</p></noscript>
       <div id="downloads" hidden>
-        <div class="links"><a id="factory-download" download>Factory binary</a><a id="app-download" download>App-only binary</a><a id="checksums-download" download>SHA-256</a></div>
+        <div class="links"><a id="factory-download" download>Factory binary</a><a id="app-download" download>App-only binary</a><a id="checksums-download" download>SHA-256</a></div><div class="links"><a id="source-code">Source for this build</a><a id="license">License</a><a id="notice">Attribution</a><a id="apache-license">Prior Apache license</a></div>
         <details><summary>Update and preserve existing settings</summary><p>Only use the app binary with a compatible SwitchWaker ESP-IDF partition layout. Back up important settings. Replace PORT with your USB serial port:</p><pre id="update-command"></pre><p>Do not use erase-flash. A fresh installation and pairing may be necessary if the partition layout or firmware data format changes.</p></details>
       </div>
     </section>
-    <section class="panel steps"><h2>After installation</h2><ol><li>Join the <code>SwitchWaker</code> Wi-Fi access point (password: <code>switchhome</code>).</li><li>Open the captive portal or <code>http://192.168.4.1/</code>.</li><li>Open Controllers → Change Grip/Order on your console and start pairing in the portal.</li><li>Test Wake &amp; unlock and adjust the timings if needed. After the sequence Bluetooth disconnects, while Wi-Fi remains available.</li><li>Optionally connect SwitchWaker to your home Wi-Fi and enable MQTT.</li></ol><p>Only the original ESP32 with Bluetooth Classic is supported, not ESP32-S2, S3, C3 or C6.</p></section>
-    <footer><div>Apache License 2.0 · BRUNOsys UG<br><span class="legal">Independent project. Not affiliated with, endorsed by, or sponsored by Nintendo. Nintendo Switch is a trademark of Nintendo.</span></div><a id="source" href="https://github.com/BRUNOsys-UG/SwitchWaker/releases">Source &amp; releases ↗</a></footer>
+    <section class="panel steps"><h2>After installation</h2><ol><li>Join the <code>SwitchWaker</code> Wi-Fi access point (password: <code>switchhome</code>).</li><li>Open the captive portal or <code>http://192.168.4.1/</code>.</li><li>Open Controllers → Change Grip/Order on your console and start pairing in the portal.</li><li>Test Unlock while the console is awake and reachable; adjust the timings if needed. After the sequence Bluetooth disconnects, while Wi-Fi remains available.</li><li>Power-cycle the dock and ESP32 together to test automatic unlocking. Optionally connect SwitchWaker to your home Wi-Fi and enable MQTT.</li></ol><p>Only the original ESP32 with Bluetooth Classic is supported, not ESP32-S2, S3, C3 or C6.</p><p>Use a trusted, isolated local network. The portal has no authentication, HTTP and MQTT are unencrypted, and the setup Wi-Fi password is public.</p></section>
+    <footer><div>GPL-3.0 · Benedikt Hübschen (BRUNOsys)<br><span class="legal">No warranty; redistribution under the GPL.</span><br><span class="legal">Independent project. Not affiliated with, endorsed by, or sponsored by Nintendo. Nintendo Switch is a trademark of Nintendo.</span></div><a id="source" href="https://github.com/BRUNOsys-UG/SwitchWaker/releases">Firmware releases ↗</a></footer>
   </main>
 </body>
 </html>

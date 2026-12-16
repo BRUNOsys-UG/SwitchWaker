@@ -87,7 +87,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && sha256sum --check SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "SwitchWaker $GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file dist/RELEASE_NOTES.md --title "SwitchWaker $GITHUB_REF_NAME"
 
   pages:
     if: needs.build.outputs.stable == 'true'

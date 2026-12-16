@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SwitchWaker — original project concept and development: Benedikt Hübschen (BRUNOsys).
+// See NOTICE for third-party HID attribution and prior Apache-2.0 grants.
 'use strict';
 (async () => {
   const $ = id => document.getElementById(id);
@@ -8,7 +11,7 @@
     const data = await response.json();
     const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(data.version);
     if (!stable && !/^dev-[0-9a-f]{12}$/.test(data.version)) throw new Error('Invalid release version');
-    if (data.chip !== 'esp32' || data.app_offset !== '0x10000' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(data.repository)) throw new Error('Invalid release metadata');
+    if (data.chip !== 'esp32' || data.app_offset !== '0x10000' || !/^[0-9a-f]{40}$/.test(data.commit) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(data.repository)) throw new Error('Invalid release metadata');
     const label = stable ? `v${data.version}` : data.version;
     const base = `firmware/${label}/`;
     version.textContent = label;
@@ -16,6 +19,10 @@
     $('app-download').href = base + 'SwitchWaker-app.bin';
     $('checksums-download').href = base + 'SHA256SUMS.txt';
     $('update-command').textContent = `esptool --chip esp32 --port PORT write-flash ${data.app_offset} SwitchWaker-app.bin`;
+    $('source-code').href = `https://github.com/${data.repository}/tree/${data.commit}`;
+    $('license').href = base + 'LICENSE';
+    $('notice').href = base + 'NOTICE';
+    $('apache-license').href = base + 'LICENSE-APACHE-2.0.txt';
     $('downloads').hidden = false;
     $('source').href = `https://github.com/${data.repository}/releases`;
     if (!window.isSecureContext || !('serial' in navigator)) {

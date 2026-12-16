@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SwitchWaker — original project concept and development: Benedikt Hübschen (BRUNOsys).
+// See NOTICE for third-party HID attribution and prior Apache-2.0 grants.
 #pragma once
 #include <cstdint>
 #include <cstring>
@@ -51,7 +54,7 @@ inline bool validNetwork(const NetworkConfig &c) {
 enum class NetworkAction : uint8_t { None, Wake, Home, Reconnect, Disconnect, Standby };
 struct MqttAction { const char *id; const char *name; NetworkAction action; };
 inline constexpr MqttAction kMqttActions[] = {
-  {"wake", "Wake & Unlock", NetworkAction::Wake}, {"home", "HOME", NetworkAction::Home},
+  {"wake", "Unlock", NetworkAction::Wake}, {"home", "HOME", NetworkAction::Home},
   {"standby", "Standby", NetworkAction::Standby}, {"reconnect", "Reconnect", NetworkAction::Reconnect}, {"disconnect", "Disconnect", NetworkAction::Disconnect}
 };
 inline NetworkAction parseMqttAction(const char *data, size_t size, bool retained, bool duplicate, bool complete) {

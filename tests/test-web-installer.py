@@ -7,7 +7,7 @@ import re
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1] / 'web'
-metadata = {'version': '1.2.3', 'chip': 'esp32', 'app_offset': '0x10000', 'repository': 'BRUNOsys-UG/SwitchWaker'}
+metadata = {'version': '1.2.3', 'chip': 'esp32', 'app_offset': '0x10000', 'repository': 'BRUNOsys-UG/SwitchWaker', 'commit': 'a' * 40}
 html = (ROOT / 'index.html').read_text()
 html = re.sub(r'<script type="module"[^>]*></script>', '', html)
 html = html.replace('<script defer src="installer.js"></script>', '')
@@ -37,6 +37,10 @@ with sync_playwright() as pw:
         assert page.locator('#update-command').text_content() == 'esptool --chip esp32 --port PORT write-flash 0x10000 SwitchWaker-app.bin'
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert page.locator('#source').get_attribute('href') == 'https://github.com/BRUNOsys-UG/SwitchWaker/releases'
+        assert page.locator('#source-code').get_attribute('href') == 'https://github.com/BRUNOsys-UG/SwitchWaker/tree/' + 'a' * 40
+        assert page.locator('#license').get_attribute('href') == 'firmware/v1.2.3/LICENSE'
+        assert page.locator('#notice').get_attribute('href') == 'firmware/v1.2.3/NOTICE'
+        assert 'Wake and unlock' not in page.locator('body').inner_text()
         page.close()
     page = render(375, dict(metadata, app_offset='0x0'))
     page.get_by_text('The installer could not be loaded.', exact=False).wait_for(timeout=5000)
