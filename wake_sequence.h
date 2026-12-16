@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SwitchWaker — original project concept and development: Benedikt Hübschen (BRUNOsys).
+// See NOTICE for third-party HID attribution and prior Apache-2.0 grants.
 #pragma once
 #include <stdint.h>
 #include "standby_sequence.h"

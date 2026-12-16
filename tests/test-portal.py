@@ -54,6 +54,11 @@ with tempfile.TemporaryDirectory() as d:
     assert len(parser.ids)==len(set(parser.ids))
     forms=dict(parser.forms)
     assert set(forms)=={'/wake','/standby','/home','/reconnect','/disconnect','/cancel','/pair','/repair','/factory-reset','/settings','/standby-settings','/network'}
+    assert '<button class="wake">Unlock</button>' in html
+    assert '<summary>Unlock settings</summary>' in html and 'Automatic unlock on boot' in html
+    assert 'Wake &amp; unlock' not in html and 'Wake settings' not in html
+    assert html.index('HTTP and MQTT are unencrypted') < html.index("id='sta-fields'")
+    assert 'Benedikt Hübschen (BRUNOsys)' in html and 'GPL-3.0' in html
     assert forms['/settings']=={'auto','initial','count','initial_ms','hold_ms','gap_ms','unlock_ms'}
     assert forms['/standby-settings']=={'sb_initial','sb_home','sb_menu','sb_steps','sb_direction','sb_final'}
     assert forms['/network']=={'mode','ssid','wifi_password','clear_wifi','hostname','mqtt','broker','port','username','mqtt_password','clear_mqtt','discovery'}
@@ -69,10 +74,10 @@ with tempfile.TemporaryDirectory() as d:
             page=browser.new_page(viewport={'width':375,'height':812},is_mobile=True,has_touch=True)
             page.on('pageerror',lambda error:errors.append(str(error)))
             # No network access is required: emulate the device HTTP responses at fetch.
-            page.evaluate("""() => {window.requests=[];window.fetch=async (url,options={})=>{const path=new URL(url,'http://switchwaker.local/').pathname;if(path==='/status')return new Response(JSON.stringify({connected:false,paired:true,reporting:false,wake:'Finished - Bluetooth disconnected, Wi-Fi ready',mode:'sta',ip:'192.168.1.50',mqttEnabled:true,mqttConnected:true,host:'00:11:22:33:44:55',bonds:1}));window.requests.push([path,[...options.body.entries()]]);if(path==='/standby')return new Response('Controller busy',{status:409});if(path==='/network')return new Response(JSON.stringify({restart:true,message:'Settings saved. Restarting.',url:'http://switchwaker.local/'}));return new Response('{}');}}""")
+            page.evaluate("""() => {window.requests=[];window.fetch=async (url,options={})=>{const path=new URL(url,'http://switchwaker.local/').pathname;if(path==='/status')return new Response(JSON.stringify({connected:false,paired:true,reporting:false,wake:'Finished - Bluetooth disconnected',mode:'sta',ip:'192.168.1.50',mqttEnabled:true,mqttConnected:true,host:'00:11:22:33:44:55',bonds:1}));window.requests.push([path,[...options.body.entries()]]);if(path==='/standby')return new Response('Controller busy',{status:409});if(path==='/network')return new Response(JSON.stringify({restart:true,message:'Settings saved. Restarting.',url:'http://switchwaker.local/'}));return new Response('{}');}}""")
             page.set_content(html.replace('<head>','<head><base href="http://switchwaker.local/">',1));page.get_by_text('Switch paired',exact=True).wait_for(timeout=5000)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            page.get_by_role('button',name='Wake & unlock').click();page.get_by_text('Unlock sequence requested.').wait_for();assert page.url=='about:blank'
+            page.get_by_role('button',name='Unlock').click();page.get_by_text('Unlock sequence requested.').wait_for();assert page.url=='about:blank'
             page.get_by_role('button',name='Standby',exact=True).click();page.get_by_text('Controller busy',exact=True).wait_for();assert page.locator('#notice').evaluate("el=>el.classList.contains('error')")
             page.get_by_text('Network & MQTT',exact=True).click();page.locator('[name=mode]').select_option('ap');assert not page.locator('#sta-fields').is_visible();page.locator('[name=mode]').select_option('sta');assert page.locator('#sta-fields').is_visible();page.locator('[name=mqtt]').uncheck();assert not page.locator('#mqtt-fields').is_visible();page.get_by_role('button',name='Save network settings').click();page.get_by_text('Settings saved. Restarting.',exact=False).wait_for();assert page.locator('#notice a').get_attribute('href')=='http://switchwaker.local/';sent=dict(page.evaluate('window.requests.at(-1)[1]'));assert sent['_ui']=='1' and sent['broker']=='broker.local'
             assert not errors,errors

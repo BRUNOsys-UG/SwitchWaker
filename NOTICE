@@ -1,9 +1,40 @@
 BRUNOsys - SwitchWaker
-Copyright 2026 BRUNOsys UG
+Original project concept and development: Benedikt Hübschen (BRUNOsys)
+Copyright 2026 Benedikt Hübschen (BRUNOsys) for original contributions.
 
-Original project contributions are licensed under the Apache License, Version 2.0.
-Third-party material, if any, remains subject to its applicable rights and license terms.
-The provenance of the inherited HID protocol data has not yet been verified.
+The combined SwitchWaker software is distributed under the GNU General Public
+License, version 3 (GPL-3.0-only). See LICENSE. The software is provided without
+warranty to the extent permitted by law.
+
+For original contributions by Benedikt Hübschen, under GPLv3 section 7(b),
+preserve this reasonable author attribution in the material or appropriate legal
+notices: "SwitchWaker — original project concept and development: Benedikt
+Hübschen (BRUNOsys)." This does not require the project name or logo on modified
+interfaces.
+
+HID data attribution
+--------------------
+The inherited HID report descriptor and 16 protocol response templates in
+reference/SwitchWaker.ino.txt match the arrays in:
+  ESP32-Switch-Controller-Joycon (ghostside-net)
+  https://github.com/ghostside-net/ESP32-Switch-Controller-Joycon
+  Commit d7e062ecb38dd5c6d2322d603eacf774654d4249
+  https://github.com/ghostside-net/ESP32-Switch-Controller-Joycon/blob/d7e062ecb38dd5c6d2322d603eacf774654d4249/src/SwitchController.cpp
+  Upstream license: GNU GPL version 3 (see upstream LICENSE at that revision).
+The current firmware preserves those arrays except for the documented removal
+of one trailing zero from the MCU response template (49 to 48 bytes).
+The attribution is based on byte comparison; it does not assert an independently
+verified chain of authorship for every upstream protocol byte. See docs/R6-HISTORY.md
+for the recovery changes. Upstream contributors retain their respective rights.
+
+Original SwitchWaker contributions were previously offered under Apache-2.0.
+That license grant is retained for material already distributed under it; see
+LICENSES/Apache-2.0.txt. It does not relicense third-party GPL-covered material
+under Apache-2.0. The combined project is now distributed under GPL-3.0-only.
+
+2026-12-16: clarified visible Unlock labels, documentation and license/attribution,
+without changing the preserved Bluetooth report data or command interfaces.
 
 SwitchWaker is an independent project, not affiliated with, endorsed by, or
-sponsored by Nintendo. Nintendo Switch is a trademark of Nintendo.
+sponsored by Nintendo. Nintendo Switch is a trademark of Nintendo. Names
+and marks identify compatible original hardware, not the SwitchWaker brand.

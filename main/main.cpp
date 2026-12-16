@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SwitchWaker — original project concept and development: Benedikt Hübschen (BRUNOsys).
+// See NOTICE for third-party HID attribution and prior Apache-2.0 grants.
 #include "sdkconfig.h"
 
 #if !CONFIG_IDF_TARGET_ESP32 || !CONFIG_BT_ENABLED || !CONFIG_BT_BLUEDROID_ENABLED || !CONFIG_BT_CLASSIC_ENABLED || !CONFIG_BT_HID_ENABLED || !CONFIG_BT_HID_DEVICE_ENABLED

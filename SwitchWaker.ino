@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SwitchWaker — original project concept and development: Benedikt Hübschen (BRUNOsys).
+// See NOTICE for third-party HID attribution and prior Apache-2.0 grants.
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WebServer.h>
@@ -305,7 +308,7 @@ static void startWake(bool manual = false) {
   xSemaphoreGive(g_state.mutex);
   g_failure_logged = false;
   armReconnect(manual);
-  Serial.println("Automatic wake sequence armed");
+  Serial.println("Unlock sequence armed");
 }
 
 static void startStandby() {
@@ -325,7 +328,7 @@ static const char *wakeStatus() {
   const bool standby = g_wake.isStandby();
   xSemaphoreGive(g_state.mutex);
   if (resetPending()) return g_reset_message;
-  if (parked) return phase == WakeSequence::Phase::Failed ? "Sequence failed - Bluetooth parked" : "Finished - Bluetooth disconnected, Wi-Fi ready";
+  if (parked) return phase == WakeSequence::Phase::Failed ? "Sequence failed - Bluetooth parked" : "Finished - Bluetooth disconnected";
   if (standby) {
     switch (phase) {
       case WakeSequence::Phase::Waiting: return "Standby: waiting for connection / handshake / delay";
@@ -649,7 +652,7 @@ static void handleRoot() {
   body.reserve(20000);
   body += kPortalHead;
   body += kPortalControls;
-  body += String("<label>Automatic wake on boot<input type='checkbox' name='auto'") + (g_auto_on ? " checked" : "") + "></label>";
+  body += String("<label>Automatic unlock on boot<input type='checkbox' name='auto'") + (g_auto_on ? " checked" : "") + "></label>";
   body += String("<label>Initial HOME press<input type='checkbox' name='initial'") + (g_wake_config.initial_home ? " checked" : "") + "></label>";
   body += "<label>Unlock presses<select name='count'>";
   body += String("<option value='1'") + (g_wake_config.unlock_count == 1 ? " selected" : "") + ">1</option>";
@@ -658,7 +661,7 @@ static void handleRoot() {
   body += numberField("Press duration (ms)", "hold_ms", g_wake_config.hold_ms, 30, 1000);
   body += numberField("Release duration (ms)", "gap_ms", g_wake_config.gap_ms, 30, 3000);
   body += numberField("Initial HOME to unlock delay (ms)", "unlock_ms", g_wake_config.unlock_delay_ms, 30, 10000);
-  body += R"HTML(<button class="save">Save wake settings</button></form><p class="hint">Changes apply to the next sequence.</p><details class="diagnostics"><summary>Configuration mode</summary><p>Hold BOOT immediately after the ESP32 starts, not while applying power.</p></details></details>)HTML";
+  body += R"HTML(<button class="save">Save unlock settings</button></form><p class="hint">Changes apply to the next sequence.</p><details class="diagnostics"><summary>Configuration mode</summary><p>Hold BOOT immediately after the ESP32 starts, not while applying power.</p></details></details>)HTML";
   body += R"HTML(<details class="panel"><summary>Standby settings</summary><form method="post" action="/standby-settings" data-success="Standby settings saved.">)HTML";
   body += numberField("Initial delay (ms)", "sb_initial", g_standby_config.initial_ms, 0, 10000);
   body += numberField("HOME long press (ms)", "sb_home", g_standby_config.home_ms, 1000, 5000);
@@ -701,7 +704,7 @@ static void handleSettings() {
       !readSetting("count", 1, 3, count) || count == 2) {
     g_server.send(400, "text/plain", "Invalid timing or unlock count"); return;
   }
-  if (resetPending() || wakeBusy()) { g_server.send(409, "text/plain", "Reset or wake sequence active"); return; }
+  if (resetPending() || wakeBusy()) { g_server.send(409, "text/plain", "Reset or controller sequence active"); return; }
   config.unlock_count = static_cast<uint8_t>(count);
   config.initial_home = g_server.hasArg("initial");
   const bool automatic = g_server.hasArg("auto");
@@ -717,14 +720,14 @@ static void handleSettings() {
 }
 
 static void handlePair() {
-  if (!g_hid_ready || resetPending() || wakeBusy()) { g_server.send(409, "text/plain", "HID unavailable, reset or wake sequence active"); return; }
+  if (!g_hid_ready || resetPending() || wakeBusy()) { g_server.send(409, "text/plain", "HID unavailable, reset or controller sequence active"); return; }
   g_reconnect_armed = false;
   if (!openRadio()) { g_server.send(500, "text/plain", "Could not enable pairing"); return; }
   redirectRoot();
 }
 
 static void handleReconnect() {
-  if (!g_hid_ready || resetPending() || wakeBusy() || !g_host_valid) { g_server.send(409, "text/plain", "No saved host, reset or wake sequence active"); return; }
+  if (!g_hid_ready || resetPending() || wakeBusy() || !g_host_valid) { g_server.send(409, "text/plain", "No saved host, reset or controller sequence active"); return; }
   if (!openRadio()) { g_server.send(500, "text/plain", "Could not enable Bluetooth"); return; }
   armReconnect(true); redirectRoot();
 }
@@ -955,12 +958,12 @@ static void handleStatus() {
 
 static void handleHome() {
   if (!g_hid_ready || resetPending() || wakeBusy() || !g_host_valid) {
-    g_server.send(409, "text/plain", "No saved host, reset or wake sequence active"); return;
+    g_server.send(409, "text/plain", "No saved host, reset or controller sequence active"); return;
   }
   if (!openRadio()) { g_server.send(500, "text/plain", "Could not enable Bluetooth"); return; }
   if (!queueHomePress()) {
     g_server.send(409, "application/json",
-                  "{\"queued\":false,\"error\":\"No paired controller or wake sequence active\"}");
+                  "{\"queued\":false,\"error\":\"No paired controller or sequence active\"}");
     return;
   }
 
@@ -1455,7 +1458,7 @@ void setup() {
   xTaskCreatePinnedToCore(reportTask, "switch_report", 4096, nullptr, 5, nullptr, 0);
 
   Serial.println("Ready. Pair once on the Switch via Controller -> Change Grip/Order.");
-  Serial.println("HTTP /home queues HOME; /reconnect connects to saved host; /wake runs the configured sequence and disconnects.");
+  Serial.println("HTTP /home queues HOME; /reconnect connects to saved host; /wake requests the unlock sequence and disconnects after completion.");
   g_boot_check_pending = !resetPending();
   g_boot_auto_pending = !resetPending() && (paired_at_boot || g_host_valid) && g_auto_on && !network_restart && !config_button && digitalRead(0) != LOW;
   if (!paired_at_boot && !g_host_valid) Serial.println("No stored Switch host; pair once, then power cycle");
@@ -1538,7 +1541,7 @@ void loop() {
       esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
       if (connected || (g_hid_dev && esp_hidd_dev_connected(g_hid_dev))) esp_bt_hid_device_disconnect();
     } else {
-      Serial.println("Wake sequence failed; captive portal remains available");
+      Serial.println("Unlock sequence failed; web interface remains available");
       if (g_hid_ready) esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
     }
   }

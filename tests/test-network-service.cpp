@@ -57,6 +57,7 @@ int main(){
   advance(30000);assert(g_ap_mode&&g_dns.active&&g_network_fallback&&g_network.sta);
   form("sta",true,true);advance(1200);assert(restarts==2);reboot();WiFi.status_code=WL_CONNECTED;advance(5000);assert(MDNS.active&&client_started&&!g_dns.active);
   event(MQTT_EVENT_CONNECTED);advance(5);assert(g_mqtt_online.load()&&subscriptions.size()==2);assert(publications.size()>=6);assert(std::any_of(publications.begin(),publications.end(),[](const auto&p){return p.topic.find("_standby/config")!=std::string::npos&&p.payload.find("\"payload_press\":\"standby\"")!=std::string::npos&&p.retain;}));
+  assert(std::any_of(publications.begin(),publications.end(),[](const auto&p){return p.topic.find("_wake/config")!=std::string::npos&&p.payload.find("\"name\":\"Unlock\"")!=std::string::npos&&p.payload.find("\"payload_press\":\"wake\"")!=std::string::npos&&p.retain;}));
   const auto command=std::string(g_command_topic.c_str());event(MQTT_EVENT_DATA,command.c_str(),"wake",true);advance(5);assert(wakes==0);
   event(MQTT_EVENT_DATA,command.c_str(),"wake");advance(5);assert(wakes==1);event(MQTT_EVENT_DATA,command.c_str(),"home");advance(5);assert(homes==1&&reconnects==1);
   event(MQTT_EVENT_DATA,command.c_str(),"standby");advance(5);assert(standbys==1);
