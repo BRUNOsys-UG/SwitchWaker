@@ -1,0 +1,102 @@
+name: Firmware
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      stable: ${{ steps.version.outputs.stable }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine version and verify tag
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          version="dev-${commit:0:12}"
+          stable=false
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag=${GITHUB_REF#refs/tags/}
+            if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo 'Only stable vMAJOR.MINOR.PATCH tags are supported.' >&2; exit 1
+            fi
+            git merge-base --is-ancestor HEAD origin/main
+            version=${tag#v}
+            stable=true
+          fi
+          printf 'version=%s\nstable=%s\ncommit=%s\n' "$version" "$stable" "$commit" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$version" > version.txt
+      - name: Host regression and packaging tests
+        run: |
+          bash tests/run.sh
+          python3 tests/test-release.py
+          node --check web/installer.js
+      - name: Build original ESP32 firmware
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project espressif/idf:v6.1.1 \
+            bash -c './build.sh && idf.py merge-bin -o /project/build/SwitchWaker-full.bin -f raw'
+      - name: Package exact build output
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          python3 scripts/package-release.py --version "$VERSION" --repository "$GITHUB_REPOSITORY" --commit "$COMMIT"
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwitchWaker-ESP32
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.version.outputs.stable == 'true'
+        with:
+          path: site/
+
+  release:
+    if: needs.build.outputs.stable == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SwitchWaker-ESP32
+          path: dist/
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "SwitchWaker $GITHUB_REF_NAME"
+
+  pages:
+    if: needs.build.outputs.stable == 'true'
+    needs: [build, release]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy installer
+        id: deployment
+        uses: actions/deploy-pages@v4
