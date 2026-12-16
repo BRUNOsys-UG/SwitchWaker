@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Install SwitchWaker firmware on an ESP32 with Bluetooth Classic.">
+  <title>BRUNOsys – SwitchWaker | Web Installer</title>
+  <link rel="icon" type="image/svg+xml" href="power.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.1.0/dist/web/install-button.js?module"></script>
+  <script defer src="installer.js"></script>
+</head>
+<body>
+  <main>
+    <header><div class="brand"><img src="power.svg" alt="" width="44" height="44"><div><small>BRUNOsys</small><strong>SwitchWaker</strong></div></div><span class="tag">ESP32 · Bluetooth Classic</span></header>
+    <section class="hero">
+      <p class="eyebrow">Web installer</p>
+      <h1>Power on.<br><span class="accent">Ready to play.</span></h1>
+      <p>Wake and unlock your docked Nintendo Switch automatically. Control it over local Wi-Fi, with optional MQTT and Home Assistant integration.</p>
+      <div class="flow" aria-label="Power on, unlock, disconnect"><span>Power on</span><b aria-hidden="true">→</b><span>Unlock</span><b aria-hidden="true">→</b><span>Disconnect</span></div>
+    </section>
+    <section class="panel" aria-labelledby="install-title">
+      <div class="panel-head"><h2 id="install-title">Install firmware</h2><span id="version" class="tag" role="status">Checking release…</span></div>
+      <p>Connect an original ESP32 with at least 4 MB flash using a USB data cable. Use desktop Chrome or Edge.</p>
+      <div class="warning"><strong>First installation / factory image.</strong> This image can overwrite settings and Bluetooth pairing, even when full-chip erase is not selected. For existing installations, use the app-only update below.</div>
+      <esp-web-install-button id="installer" hidden>
+        <button slot="activate" type="button">Connect &amp; Install</button>
+        <span slot="unsupported">Web Serial is unavailable. Use a supported desktop browser or download the binary below.</span>
+        <span slot="not-allowed">Open this page over HTTPS to use the installer.</span>
+      </esp-web-install-button>
+      <p id="status" role="status">Loading firmware information…</p>
+      <noscript><p>JavaScript is required for browser installation. Use the <a href="https://github.com/BRUNOsys-UG/SwitchWaker/releases">GitHub releases</a> instead.</p></noscript>
+      <div id="downloads" hidden>
+        <div class="links"><a id="factory-download" download>Factory binary</a><a id="app-download" download>App-only binary</a><a id="checksums-download" download>SHA-256</a></div>
+        <details><summary>Update and preserve existing settings</summary><p>Only use the app binary with a compatible SwitchWaker ESP-IDF partition layout. Back up important settings. Replace PORT with your USB serial port:</p><pre id="update-command"></pre><p>Do not use erase-flash. A fresh installation and pairing may be necessary if the partition layout or firmware data format changes.</p></details>
+      </div>
+    </section>
+    <section class="panel steps"><h2>After installation</h2><ol><li>Join the <code>SwitchWaker</code> Wi-Fi access point (password: <code>switchhome</code>).</li><li>Open the captive portal or <code>http://192.168.4.1/</code>.</li><li>Open Controllers → Change Grip/Order on your console and start pairing in the portal.</li><li>Test Wake &amp; unlock and adjust the timings if needed. After the sequence Bluetooth disconnects, while Wi-Fi remains available.</li><li>Optionally connect SwitchWaker to your home Wi-Fi and enable MQTT.</li></ol><p>Only the original ESP32 with Bluetooth Classic is supported, not ESP32-S2, S3, C3 or C6.</p></section>
+    <footer><div>Apache License 2.0 · BRUNOsys UG<br><span class="legal">Independent project. Not affiliated with, endorsed by, or sponsored by Nintendo. Nintendo Switch is a trademark of Nintendo.</span></div><a id="source" href="https://github.com/BRUNOsys-UG/SwitchWaker/releases">Source &amp; releases ↗</a></footer>
+  </main>
+</body>
+</html>

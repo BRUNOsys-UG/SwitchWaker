@@ -1,0 +1,777 @@
+#include <Arduino.h>
+#include <Preferences.h>
+#include <WebServer.h>
+#include <WiFi.h>
+
+extern "C" {
+#include "esp32-hal-bt.h"
+#include "esp32-hal-bt-mem.h"
+#include "esp_bt.h"
+#include "esp_bt_main.h"
+#include "esp_err.h"
+#include "esp_event.h"
+#include "esp_gap_bt_api.h"
+#include "esp_hidd.h"
+#include "esp_mac.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "nvs_flash.h"
+}
+
+#define CONTROLLER_TYPE 0x03
+#define HOME_PRESS_REPORTS 4
+#define REPORT_TASK_DELAY_MS 15
+#define WIFI_CONNECT_TIMEOUT_MS 15000
+
+static const char *kStaSsid = "";
+static const char *kStaPassword = "";
+static const char *kApSsid = "SwitchWaker";
+static const char *kApPassword = "switchhome";
+
+static const char *kPrefsNamespace = "switchwaker";
+static const char *kPrefsBaseMacKey = "base_mac";
+static const char *kPrefsPairedKey = "paired";
+
+#if CONFIG_IDF_TARGET_ESP32
+static const char *kTargetName = "ESP32";
+#elif CONFIG_IDF_TARGET_ESP32S3
+static const char *kTargetName = "ESP32-S3";
+#elif CONFIG_IDF_TARGET_ESP32S2
+static const char *kTargetName = "ESP32-S2";
+#elif CONFIG_IDF_TARGET_ESP32C3
+static const char *kTargetName = "ESP32-C3";
+#elif CONFIG_IDF_TARGET_ESP32C6
+static const char *kTargetName = "ESP32-C6";
+#elif CONFIG_IDF_TARGET_ESP32C2
+static const char *kTargetName = "ESP32-C2";
+#elif CONFIG_IDF_TARGET_ESP32H2
+static const char *kTargetName = "ESP32-H2";
+#elif CONFIG_IDF_TARGET_ESP32P4
+static const char *kTargetName = "ESP32-P4";
+#elif CONFIG_IDF_TARGET_ESP32C5
+static const char *kTargetName = "ESP32-C5";
+#elif CONFIG_IDF_TARGET_ESP32C61
+static const char *kTargetName = "ESP32-C61";
+#else
+static const char *kTargetName = "unknown";
+#endif
+
+typedef struct {
+  bool connected;
+  bool paired;
+  bool reporting_enabled;
+  bool home_queued;
+  uint8_t timer;
+} controller_snapshot_t;
+
+typedef struct {
+  SemaphoreHandle_t mutex;
+  bool connected;
+  bool paired;
+  bool reporting_enabled;
+  uint8_t timer;
+  uint8_t pending_home_reports;
+} controller_state_t;
+
+static controller_state_t g_state = {0};
+static Preferences g_prefs;
+static WebServer g_server(80);
+static esp_hidd_dev_t *g_hid_dev = nullptr;
+static bool g_ap_mode = false;
+
+static uint8_t hid_descriptor[] = {
+    0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x06, 0x01, 0xFF, 0x85, 0x21, 0x09,
+    0x21, 0x75, 0x08, 0x95, 0x30, 0x81, 0x02, 0x85, 0x30, 0x09, 0x30, 0x75,
+    0x08, 0x95, 0x30, 0x81, 0x02, 0x85, 0x31, 0x09, 0x31, 0x75, 0x08, 0x96,
+    0x69, 0x01, 0x81, 0x02, 0x85, 0x32, 0x09, 0x32, 0x75, 0x08, 0x96, 0x69,
+    0x01, 0x81, 0x02, 0x85, 0x33, 0x09, 0x33, 0x75, 0x08, 0x96, 0x69, 0x01,
+    0x81, 0x02, 0x85, 0x3F, 0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00,
+    0x25, 0x01, 0x75, 0x01, 0x95, 0x10, 0x81, 0x02, 0x05, 0x01, 0x09, 0x39,
+    0x15, 0x00, 0x25, 0x07, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42, 0x05, 0x09,
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31,
+    0x09, 0x33, 0x09, 0x34, 0x16, 0x00, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00,
+    0x75, 0x10, 0x95, 0x04, 0x81, 0x02, 0x06, 0x01, 0xFF, 0x85, 0x01, 0x09,
+    0x01, 0x75, 0x08, 0x95, 0x30, 0x91, 0x02, 0x85, 0x10, 0x09, 0x10, 0x75,
+    0x08, 0x95, 0x30, 0x91, 0x02, 0x85, 0x11, 0x09, 0x11, 0x75, 0x08, 0x95,
+    0x30, 0x91, 0x02, 0x85, 0x12, 0x09, 0x12, 0x75, 0x08, 0x95, 0x30, 0x91,
+    0x02, 0xC0};
+
+static esp_hid_raw_report_map_t g_report_maps[] = {
+    {hid_descriptor, sizeof(hid_descriptor)},
+};
+
+static const uint8_t reply02_template[] = {
+    0x00, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x82, 0x02, 0x04, 0x00, CONTROLLER_TYPE, 0x02, 0xD4, 0xF0, 0x57, 0x6E,
+    0xF0, 0xD7, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00};
+
+static const uint8_t reply08_template[] = {
+    0x01, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t reply03_template[] = {
+    0x04, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t reply04_template[] = {
+    0x0A, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x83, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x01,
+    0x2C, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t spi_reply_address_0_template[] = {
+    0x02, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x90, 0x10, 0x00, 0x60, 0x00, 0x00, 0x10, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,
+    0x00, CONTROLLER_TYPE, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00};
+
+static const uint8_t spi_reply_address_0x50_template[] = {
+    0x03, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x90, 0x10, 0x50, 0x60, 0x00, 0x00, 0x0D, 0x23, 0x23, 0x23, 0xFF, 0xFF,
+    0xFF, 0x95, 0x15, 0x15, 0x15, 0x15, 0x95, 0xFF, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t spi_reply_address_0x80_template[] = {
+    0x0B, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x90, 0x10, 0x80, 0x60, 0x00, 0x00, 0x18, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t spi_reply_address_0x98_template[] = {
+    0x0C, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x90, 0x10, 0x98, 0x60, 0x00, 0x00, 0x12, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t spi_reply_address_0x10_template[] = {
+    0x0D, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x90, 0x10, 0x10, 0x80, 0x00, 0x00, 0x18, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t spi_reply_address_0x3d_template[] = {
+    0x0E, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x90, 0x10, 0x3D, 0x60, 0x00, 0x00, 0x19, 0x00, 0x07, 0x70, 0x00, 0x08,
+    0x80, 0x00, 0x07, 0x70, 0x00, 0x08, 0x80, 0x00, 0x07, 0x70, 0x00, 0x07,
+    0x70, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t spi_reply_address_0x20_template[] = {
+    0x10, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x90, 0x10, 0x20, 0x60, 0x00, 0x00, 0x18, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t reply4001_template[] = {
+    0x15, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t reply4801_template[] = {
+    0x1A, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x48, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t reply3001_template[] = {
+    0x1C, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static const uint8_t reply3333_template[] = {
+    0x31, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00, 0x08, 0x80, 0x00,
+    0xA0, 0x21, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x05, 0x01, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7B,
+    0x00};
+
+static const uint8_t reply3401_template[] = {
+    0x12, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x80, 0x00,
+    0x80, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+static void initNvs() {
+  esp_err_t err = nvs_flash_init();
+  if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_ERROR_CHECK(nvs_flash_erase());
+    err = nvs_flash_init();
+  }
+  ESP_ERROR_CHECK(err);
+}
+
+static void savePairedState(bool paired) {
+  g_prefs.putBool(kPrefsPairedKey, paired);
+}
+
+static void setStableBaseMac() {
+  uint8_t base_mac[6] = {0};
+  size_t bytes = g_prefs.getBytesLength(kPrefsBaseMacKey);
+
+  if (bytes != sizeof(base_mac)) {
+    base_mac[0] = 0xD4;
+    base_mac[1] = 0xF0;
+    base_mac[2] = 0x57;
+    base_mac[3] = static_cast<uint8_t>(esp_random());
+    base_mac[4] = static_cast<uint8_t>(esp_random());
+    base_mac[5] = static_cast<uint8_t>(esp_random());
+    g_prefs.putBytes(kPrefsBaseMacKey, base_mac, sizeof(base_mac));
+  } else {
+    g_prefs.getBytes(kPrefsBaseMacKey, base_mac, sizeof(base_mac));
+  }
+
+  ESP_ERROR_CHECK(esp_base_mac_addr_set(base_mac));
+}
+
+static controller_snapshot_t controllerSnapshot() {
+  controller_snapshot_t snapshot = {0};
+
+  xSemaphoreTake(g_state.mutex, portMAX_DELAY);
+  snapshot.connected = g_state.connected;
+  snapshot.paired = g_state.paired;
+  snapshot.reporting_enabled = g_state.reporting_enabled;
+  snapshot.home_queued = g_state.pending_home_reports > 0;
+  snapshot.timer = g_state.timer++;
+  xSemaphoreGive(g_state.mutex);
+
+  return snapshot;
+}
+
+static bool reserveHomePress(controller_snapshot_t *snapshot) {
+  bool should_send = false;
+
+  xSemaphoreTake(g_state.mutex, portMAX_DELAY);
+  snapshot->connected = g_state.connected;
+  snapshot->paired = g_state.paired;
+  snapshot->reporting_enabled = g_state.reporting_enabled;
+  snapshot->timer = g_state.timer++;
+  snapshot->home_queued = g_state.pending_home_reports > 0;
+
+  if (g_state.connected && g_state.reporting_enabled && g_state.pending_home_reports > 0) {
+    g_state.pending_home_reports--;
+    should_send = true;
+  }
+
+  xSemaphoreGive(g_state.mutex);
+  return should_send;
+}
+
+static void fillInputPrefix(uint8_t *buffer, const controller_snapshot_t &snapshot, bool home_pressed) {
+  buffer[0] = snapshot.timer;
+  buffer[1] = 0x8E;
+  buffer[2] = 0x00;
+  buffer[3] = home_pressed ? (1U << 4) : 0x00;
+  buffer[4] = 0x00;
+  buffer[5] = 0x00;
+  buffer[6] = 0x08;
+  buffer[7] = 0x80;
+  buffer[8] = 0x00;
+  buffer[9] = 0x08;
+  buffer[10] = 0x80;
+}
+
+static void sendInputReport(uint8_t report_id, uint8_t *data, size_t len) {
+  if (g_hid_dev == nullptr) {
+    return;
+  }
+
+  esp_err_t err = esp_hidd_dev_input_set(g_hid_dev, 0, report_id, data, len);
+  if (err != ESP_OK) {
+    Serial.printf("HID send failed for report 0x%02X: %s\n", report_id, esp_err_to_name(err));
+  }
+}
+
+static void sendSubcommandReply(const uint8_t *tmpl, size_t len) {
+  uint8_t reply[64];
+  controller_snapshot_t snapshot = controllerSnapshot();
+
+  if (len > sizeof(reply)) {
+    return;
+  }
+
+  memcpy(reply, tmpl, len);
+  fillInputPrefix(reply, snapshot, false);
+  sendInputReport(0x21, reply, len);
+}
+
+static void markPaired() {
+  xSemaphoreTake(g_state.mutex, portMAX_DELAY);
+  g_state.paired = true;
+  xSemaphoreGive(g_state.mutex);
+  savePairedState(true);
+}
+
+static bool queueHomePress() {
+  bool accepted = false;
+
+  xSemaphoreTake(g_state.mutex, portMAX_DELAY);
+  if (g_state.paired) {
+    g_state.pending_home_reports = HOME_PRESS_REPORTS;
+    accepted = true;
+  }
+  xSemaphoreGive(g_state.mutex);
+
+  return accepted;
+}
+
+static String wifiIpString() {
+  return g_ap_mode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+}
+
+static void handleRoot() {
+  String body;
+  body += "SwitchWaker\n";
+  body += "GET /status\n";
+  body += "GET /home\n";
+  body += "POST /home\n";
+  body += "IP: ";
+  body += wifiIpString();
+  body += "\n";
+  g_server.send(200, "text/plain", body);
+}
+
+static void handleStatus() {
+  controller_snapshot_t snapshot = controllerSnapshot();
+  String body = "{";
+  body += "\"connected\":";
+  body += snapshot.connected ? "true" : "false";
+  body += ",\"paired\":";
+  body += snapshot.paired ? "true" : "false";
+  body += ",\"reporting\":";
+  body += snapshot.reporting_enabled ? "true" : "false";
+  body += ",\"homeQueued\":";
+  body += snapshot.home_queued ? "true" : "false";
+  body += ",\"mode\":\"";
+  body += g_ap_mode ? "ap" : "sta";
+  body += "\",\"ip\":\"";
+  body += wifiIpString();
+  body += "\"}";
+  g_server.send(200, "application/json", body);
+}
+
+static void handleHome() {
+  if (!queueHomePress()) {
+    g_server.send(409, "application/json",
+                  "{\"queued\":false,\"error\":\"Switch not paired yet\"}");
+    return;
+  }
+
+  g_server.send(200, "application/json",
+                "{\"queued\":true,\"button\":\"HOME\",\"note\":\"sent when Switch reconnects or is already linked\"}");
+}
+
+static void handleNotFound() {
+  g_server.send(404, "application/json", "{\"error\":\"not found\"}");
+}
+
+static void startHttpServer() {
+  g_server.on("/", HTTP_GET, handleRoot);
+  g_server.on("/status", HTTP_GET, handleStatus);
+  g_server.on("/home", HTTP_GET, handleHome);
+  g_server.on("/home", HTTP_POST, handleHome);
+  g_server.onNotFound(handleNotFound);
+  g_server.begin();
+}
+
+static void startWifi() {
+  if (strlen(kStaSsid) > 0) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(kStaSsid, kStaPassword);
+
+    uint32_t started = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - started) < WIFI_CONNECT_TIMEOUT_MS) {
+      delay(250);
+    }
+
+    if (WiFi.status() == WL_CONNECTED) {
+      g_ap_mode = false;
+      Serial.printf("WiFi STA connected, IP=%s\n", WiFi.localIP().toString().c_str());
+      return;
+    }
+
+    WiFi.disconnect(true, true);
+    delay(250);
+  }
+
+  WiFi.mode(WIFI_AP);
+  if (!WiFi.softAP(kApSsid, kApPassword)) {
+    Serial.println("SoftAP start failed");
+    return;
+  }
+
+  g_ap_mode = true;
+  Serial.printf("WiFi AP ready, SSID=%s IP=%s\n", kApSsid, WiFi.softAPIP().toString().c_str());
+}
+
+static void handleSwitchCommand(const uint8_t *data, size_t len) {
+  if (data == nullptr || len < 10) {
+    return;
+  }
+
+  switch (data[9]) {
+    case 0x02:
+      sendSubcommandReply(reply02_template, sizeof(reply02_template));
+      break;
+
+    case 0x03:
+      if (len > 10) {
+        xSemaphoreTake(g_state.mutex, portMAX_DELAY);
+        g_state.reporting_enabled = data[10] == 0x30;
+        xSemaphoreGive(g_state.mutex);
+        Serial.printf("Switch report mode set to 0x%02X\n", data[10]);
+      }
+      sendSubcommandReply(reply03_template, sizeof(reply03_template));
+      break;
+
+    case 0x04:
+      sendSubcommandReply(reply04_template, sizeof(reply04_template));
+      break;
+
+    case 0x08:
+      sendSubcommandReply(reply08_template, sizeof(reply08_template));
+      break;
+
+    case 0x10:
+      if (len < 12) {
+        return;
+      }
+      if (data[10] == 0x00 && data[11] == 0x60) {
+        sendSubcommandReply(spi_reply_address_0_template, sizeof(spi_reply_address_0_template));
+      } else if (data[10] == 0x50 && data[11] == 0x60) {
+        sendSubcommandReply(spi_reply_address_0x50_template, sizeof(spi_reply_address_0x50_template));
+      } else if (data[10] == 0x80 && data[11] == 0x60) {
+        sendSubcommandReply(spi_reply_address_0x80_template, sizeof(spi_reply_address_0x80_template));
+      } else if (data[10] == 0x98 && data[11] == 0x60) {
+        sendSubcommandReply(spi_reply_address_0x98_template, sizeof(spi_reply_address_0x98_template));
+      } else if (data[10] == 0x10 && data[11] == 0x80) {
+        sendSubcommandReply(spi_reply_address_0x10_template, sizeof(spi_reply_address_0x10_template));
+      } else if (data[10] == 0x3D && data[11] == 0x60) {
+        sendSubcommandReply(spi_reply_address_0x3d_template, sizeof(spi_reply_address_0x3d_template));
+      } else if (data[10] == 0x20 && data[11] == 0x60) {
+        sendSubcommandReply(spi_reply_address_0x20_template, sizeof(spi_reply_address_0x20_template));
+      }
+      break;
+
+    case 0x21:
+      if (len > 10 && data[10] == 0x21) {
+        markPaired();
+        sendSubcommandReply(reply3333_template, sizeof(reply3333_template));
+        Serial.println("Switch pairing sequence completed");
+      }
+      break;
+
+    case 0x22:
+      sendSubcommandReply(reply3401_template, sizeof(reply3401_template));
+      break;
+
+    case 0x30:
+      markPaired();
+      sendSubcommandReply(reply3001_template, sizeof(reply3001_template));
+      break;
+
+    case 0x40:
+      sendSubcommandReply(reply4001_template, sizeof(reply4001_template));
+      break;
+
+    case 0x48:
+      sendSubcommandReply(reply4801_template, sizeof(reply4801_template));
+      break;
+
+    default:
+      Serial.printf("Unhandled Switch subcommand: 0x%02X\n", data[9]);
+      break;
+  }
+}
+
+static void hiddEventCallback(void *handler_arg, esp_event_base_t base, int32_t id, void *event_data) {
+  (void)handler_arg;
+  (void)base;
+
+  esp_hidd_event_t event = static_cast<esp_hidd_event_t>(id);
+  esp_hidd_event_data_t *data = static_cast<esp_hidd_event_data_t *>(event_data);
+
+  switch (event) {
+    case ESP_HIDD_START_EVENT:
+      if (data != nullptr) {
+        Serial.printf("HID start status: %s\n", esp_err_to_name(data->start.status));
+      }
+      break;
+
+    case ESP_HIDD_CONNECT_EVENT:
+      xSemaphoreTake(g_state.mutex, portMAX_DELAY);
+      g_state.connected = true;
+      xSemaphoreGive(g_state.mutex);
+      markPaired();
+      if (g_hid_dev != nullptr) {
+        esp_hidd_dev_battery_set(g_hid_dev, 100);
+      }
+      Serial.println("Switch connected");
+      break;
+
+    case ESP_HIDD_DISCONNECT_EVENT:
+      xSemaphoreTake(g_state.mutex, portMAX_DELAY);
+      g_state.connected = false;
+      g_state.reporting_enabled = false;
+      xSemaphoreGive(g_state.mutex);
+      Serial.println("Switch disconnected");
+      break;
+
+    case ESP_HIDD_PROTOCOL_MODE_EVENT:
+      if (data != nullptr) {
+        Serial.printf("Protocol mode: %u\n", data->protocol_mode.protocol_mode);
+      }
+      break;
+
+    case ESP_HIDD_CONTROL_EVENT:
+      if (data != nullptr) {
+        Serial.printf("Control event: %u\n", data->control.control);
+      }
+      break;
+
+    case ESP_HIDD_OUTPUT_EVENT:
+      if (data != nullptr) {
+        handleSwitchCommand(data->output.data, data->output.length);
+      }
+      break;
+
+    case ESP_HIDD_FEATURE_EVENT:
+      if (data != nullptr) {
+        handleSwitchCommand(data->feature.data, data->feature.length);
+      }
+      break;
+
+    case ESP_HIDD_STOP_EVENT:
+      if (data != nullptr) {
+        Serial.printf("HID stop status: %s\n", esp_err_to_name(data->stop.status));
+      }
+      break;
+
+    default:
+      Serial.printf("HID event %ld\n", static_cast<long>(id));
+      break;
+  }
+}
+
+static void btGapCallback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param) {
+  if (event == ESP_BT_GAP_AUTH_CMPL_EVT) {
+    if (param->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) {
+      markPaired();
+      Serial.println("BT authentication completed");
+    } else {
+      Serial.printf("BT authentication failed: %d\n", param->auth_cmpl.stat);
+    }
+  }
+}
+
+static const char *btControllerStatusName(esp_bt_controller_status_t status) {
+  switch (status) {
+    case ESP_BT_CONTROLLER_STATUS_IDLE:
+      return "IDLE";
+    case ESP_BT_CONTROLLER_STATUS_INITED:
+      return "INITED";
+    case ESP_BT_CONTROLLER_STATUS_ENABLED:
+      return "ENABLED";
+    default:
+      return "UNKNOWN";
+  }
+}
+
+static const char *bluedroidStatusName(esp_bluedroid_status_t status) {
+  switch (status) {
+    case ESP_BLUEDROID_STATUS_UNINITIALIZED:
+      return "UNINITIALIZED";
+    case ESP_BLUEDROID_STATUS_INITIALIZED:
+      return "INITIALIZED";
+    case ESP_BLUEDROID_STATUS_ENABLED:
+      return "ENABLED";
+    case ESP_BLUEDROID_STATUS_DISABLING:
+      return "DISABLING";
+    default:
+      return "UNKNOWN";
+  }
+}
+
+static bool requireEsp(const char *step, esp_err_t err) {
+  if (err != ESP_OK) {
+    Serial.printf("%s failed: %s\n", step, esp_err_to_name(err));
+    return false;
+  }
+  return true;
+}
+
+static bool initBluetoothHid() {
+  esp_err_t err = esp_event_loop_create_default();
+  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+    Serial.printf("esp_event_loop_create_default failed: %s\n", esp_err_to_name(err));
+    return false;
+  }
+
+#if !CONFIG_IDF_TARGET_ESP32
+  Serial.printf("Unsupported target %s: this sketch needs Classic Bluetooth HID, which Arduino-ESP32 only provides on the original ESP32.\n",
+                kTargetName);
+  return false;
+#endif
+
+  esp_bt_controller_status_t bt_status = esp_bt_controller_get_status();
+  Serial.printf("BT controller status before init: %s\n", btControllerStatusName(bt_status));
+
+  if (bt_status == ESP_BT_CONTROLLER_STATUS_IDLE) {
+    esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+    bt_cfg.mode = ESP_BT_MODE_CLASSIC_BT;
+    if (!requireEsp("esp_bt_controller_init", esp_bt_controller_init(&bt_cfg))) {
+      return false;
+    }
+    bt_status = esp_bt_controller_get_status();
+    Serial.printf("BT controller status after init: %s\n", btControllerStatusName(bt_status));
+  }
+
+  if (bt_status == ESP_BT_CONTROLLER_STATUS_INITED) {
+    if (!requireEsp("esp_bt_controller_enable",
+                    esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT))) {
+      return false;
+    }
+    bt_status = esp_bt_controller_get_status();
+    Serial.printf("BT controller status after enable: %s\n", btControllerStatusName(bt_status));
+  }
+
+  if (bt_status != ESP_BT_CONTROLLER_STATUS_ENABLED) {
+    Serial.printf("BT controller did not reach ENABLED state, current=%s\n",
+                  btControllerStatusName(bt_status));
+    return false;
+  }
+
+  esp_bluedroid_status_t bluedroid_status = esp_bluedroid_get_status();
+  Serial.printf("Bluedroid status before init: %s\n", bluedroidStatusName(bluedroid_status));
+  if (bluedroid_status == ESP_BLUEDROID_STATUS_UNINITIALIZED) {
+    err = esp_bluedroid_init();
+    if (err == ESP_ERR_INVALID_STATE) {
+      bluedroid_status = esp_bluedroid_get_status();
+      if (bluedroid_status == ESP_BLUEDROID_STATUS_INITIALIZED ||
+          bluedroid_status == ESP_BLUEDROID_STATUS_ENABLED) {
+        err = ESP_OK;
+      }
+    }
+    if (!requireEsp("esp_bluedroid_init", err)) {
+      return false;
+    }
+    bluedroid_status = esp_bluedroid_get_status();
+    Serial.printf("Bluedroid status after init: %s\n", bluedroidStatusName(bluedroid_status));
+  }
+
+  if (bluedroid_status == ESP_BLUEDROID_STATUS_INITIALIZED) {
+    err = esp_bluedroid_enable();
+    if (err == ESP_ERR_INVALID_STATE &&
+        esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED) {
+      err = ESP_OK;
+    }
+    if (!requireEsp("esp_bluedroid_enable", err)) {
+      return false;
+    }
+    bluedroid_status = esp_bluedroid_get_status();
+    Serial.printf("Bluedroid status after enable: %s\n", bluedroidStatusName(bluedroid_status));
+  }
+
+  if (bluedroid_status != ESP_BLUEDROID_STATUS_ENABLED) {
+    Serial.printf("Unexpected Bluedroid status: %d\n", static_cast<int>(bluedroid_status));
+    return false;
+  }
+
+  if (!requireEsp("esp_bt_gap_register_callback", esp_bt_gap_register_callback(btGapCallback))) {
+    return false;
+  }
+  if (!requireEsp("esp_bt_gap_set_device_name", esp_bt_gap_set_device_name("Pro Controller"))) {
+    return false;
+  }
+
+  esp_bt_cod_t cod = {0};
+  cod.major = 0x05;
+  cod.minor = 0x02;
+  cod.service = 0x01;
+  if (!requireEsp("esp_bt_gap_set_cod", esp_bt_gap_set_cod(cod, ESP_BT_SET_COD_ALL))) {
+    return false;
+  }
+  if (!requireEsp("esp_bt_gap_set_scan_mode",
+                  esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE))) {
+    return false;
+  }
+
+  esp_hid_device_config_t config = {0};
+  config.vendor_id = 0x057E;
+  config.product_id = 0x2009;
+  config.version = 0x0200;
+  config.device_name = "Pro Controller";
+  config.manufacturer_name = "Nintendo";
+  config.serial_number = "000000000001";
+  config.report_maps = g_report_maps;
+  config.report_maps_len = 1;
+
+  if (!requireEsp("esp_hidd_dev_init",
+                  esp_hidd_dev_init(&config, ESP_HID_TRANSPORT_BT, hiddEventCallback, &g_hid_dev))) {
+    return false;
+  }
+
+  return true;
+}
+
+static void reportTask(void *arg) {
+  (void)arg;
+  uint8_t report30[48];
+
+  while (true) {
+    controller_snapshot_t snapshot = {0};
+    bool press_home = reserveHomePress(&snapshot);
+
+    if (snapshot.connected && snapshot.reporting_enabled) {
+      memset(report30, 0, sizeof(report30));
+      fillInputPrefix(report30, snapshot, press_home);
+      report30[11] = 0x80;
+      sendInputReport(0x30, report30, sizeof(report30));
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(REPORT_TASK_DELAY_MS));
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(250);
+  Serial.printf("SwitchWaker boot on target %s\n", kTargetName);
+
+  initNvs();
+  g_prefs.begin(kPrefsNamespace, false);
+  setStableBaseMac();
+
+  g_state.mutex = xSemaphoreCreateMutex();
+  configASSERT(g_state.mutex != nullptr);
+  g_state.paired = g_prefs.getBool(kPrefsPairedKey, false);
+
+  if (!initBluetoothHid()) {
+    Serial.println("Bluetooth HID init failed. HTTP stays up for diagnostics, but pairing will not work.");
+    startWifi();
+    startHttpServer();
+    return;
+  }
+
+  startWifi();
+  startHttpServer();
+
+  xTaskCreatePinnedToCore(reportTask, "switch_report", 4096, nullptr, 5, nullptr, 0);
+
+  Serial.println("Ready. Pair once on the Switch via Controller -> Change Grip/Order.");
+  Serial.println("HTTP /home queues HOME. Arduino core cannot actively force a BT reconnect; the Switch must reconnect on its own.");
+}
+
+void loop() {
+  g_server.handleClient();
+  delay(5);
+}
