@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SwitchWaker — original project concept and development: Benedikt Hübschen (BRUNOsys).
-// See NOTICE for third-party HID attribution and prior Apache-2.0 grants.
+// See NOTICE for third-party HID attribution.
 'use strict';
 (async () => {
   const $ = id => document.getElementById(id);
@@ -22,7 +22,7 @@
     $('source-code').href = `https://github.com/${data.repository}/tree/${data.commit}`;
     $('license').href = base + 'LICENSE';
     $('notice').href = base + 'NOTICE';
-    $('apache-license').href = base + 'LICENSE-APACHE-2.0.txt';
+    $('third-party-notices').href = base + 'THIRD_PARTY_NOTICES.txt';
     $('downloads').hidden = false;
     $('source').href = `https://github.com/${data.repository}/releases`;
     if (!window.isSecureContext || !('serial' in navigator)) {

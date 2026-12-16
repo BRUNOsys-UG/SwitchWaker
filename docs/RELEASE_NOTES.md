@@ -16,4 +16,4 @@ Use the original ESP32 (at least 4 MB flash), not S2, S3, C3 or C6. The Web inst
 
 GPL-3.0-only; original concept and development by Benedikt Hübschen (BRUNOsys).
 HID descriptor and response data: ESP32-Switch-Controller-Joycon (ghostside-net).
-See the accompanying LICENSE, NOTICE and retained Apache-2.0 license.
+See the accompanying GPL-3.0 LICENSE, NOTICE and third-party dependency notices.

@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert (target / 'SwitchWaker-full.bin').read_bytes() == image
         assert json.loads((target / 'manifest.json').read_text())['builds'] == [{'chipFamily': 'ESP32', 'parts': [{'path': 'SwitchWaker-full.bin', 'offset': 0}]}]
         assert json.loads((site / 'firmware.json').read_text())['app_offset'] == '0x10000'
-        for source, name in [('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE'), ('LICENSES/Apache-2.0.txt', 'LICENSE-APACHE-2.0.txt')]:
+        for source, name in [('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE'), ('THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_NOTICES.txt')]:
             assert (target / name).read_bytes() == (ROOT / source).read_bytes()
         notes = (target / 'RELEASE_NOTES.md').read_text()
         assert label in notes and 'does not independently wake' in notes

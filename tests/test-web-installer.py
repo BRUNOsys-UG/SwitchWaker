@@ -40,6 +40,8 @@ with sync_playwright() as pw:
         assert page.locator('#source-code').get_attribute('href') == 'https://github.com/BRUNOsys-UG/SwitchWaker/tree/' + 'a' * 40
         assert page.locator('#license').get_attribute('href') == 'firmware/v1.2.3/LICENSE'
         assert page.locator('#notice').get_attribute('href') == 'firmware/v1.2.3/NOTICE'
+        assert page.locator('#third-party-notices').get_attribute('href') == 'firmware/v1.2.3/THIRD_PARTY_NOTICES.txt'
+        assert page.locator('#apache-license').count() == 0
         assert 'Wake and unlock' not in page.locator('body').inner_text()
         page.close()
     page = render(375, dict(metadata, app_offset='0x0'))

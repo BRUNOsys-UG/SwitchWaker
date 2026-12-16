@@ -27,10 +27,10 @@ The attribution is based on byte comparison; it does not assert an independently
 verified chain of authorship for every upstream protocol byte. See docs/R6-HISTORY.md
 for the recovery changes. Upstream contributors retain their respective rights.
 
-Original SwitchWaker contributions were previously offered under Apache-2.0.
-That license grant is retained for material already distributed under it; see
-LICENSES/Apache-2.0.txt. It does not relicense third-party GPL-covered material
-under Apache-2.0. The combined project is now distributed under GPL-3.0-only.
+The current SwitchWaker project is distributed under GPL-3.0-only. Historical
+license grants for previously distributed original contributions remain unaffected;
+they are not alternative licenses offered for this release. The primary upstream
+SDK dependency license texts are collected in THIRD_PARTY_NOTICES.txt.
 
 2026-12-16: clarified visible Unlock labels, documentation and license/attribution,
 without changing the preserved Bluetooth report data or command interfaces.

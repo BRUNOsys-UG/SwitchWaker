@@ -116,6 +116,6 @@ Do not publish retained commands. The availability topic describes the ESP32's M
 
 ## License and trademarks
 
-SwitchWaker — original project concept and development: **Benedikt Hübschen (BRUNOsys)**. The combined project is licensed under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). The inherited HID descriptor and response templates match [ESP32-Switch-Controller-Joycon](https://github.com/ghostside-net/ESP32-Switch-Controller-Joycon), licensed under GPL-3.0. See [NOTICE](NOTICE) for attribution, the exact source revision and retained Apache-2.0 license information.
+SwitchWaker — original project concept and development: **Benedikt Hübschen (BRUNOsys)**. The combined project is licensed under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). The inherited HID descriptor and response templates match [ESP32-Switch-Controller-Joycon](https://github.com/ghostside-net/ESP32-Switch-Controller-Joycon), licensed under GPL-3.0. See [NOTICE](NOTICE) for attribution and the exact source revision. See [third-party dependency notices](THIRD_PARTY_NOTICES.txt) for SDK license texts.
 
 SwitchWaker is an independent project. It is not affiliated with, endorsed by, or sponsored by Nintendo. Nintendo Switch is a trademark of Nintendo. Names are used solely to identify compatibility.

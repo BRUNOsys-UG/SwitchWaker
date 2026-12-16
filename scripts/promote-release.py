@@ -14,9 +14,11 @@ STABLE = re.compile(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)')
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 NAME = 'SwitchWaker-ESP32'
-FILES = {'LICENSE', 'LICENSE-APACHE-2.0.txt', 'NOTICE', 'RELEASE_NOTES.md',
+COMMON_FILES = {'LICENSE', 'NOTICE', 'RELEASE_NOTES.md',
          'SHA256SUMS.txt', 'SwitchWaker-app.bin', 'SwitchWaker-full.bin',
          'firmware.json', 'manifest.json'}
+FILES = COMMON_FILES | {'THIRD_PARTY_NOTICES.txt'}
+LEGACY_FILES = COMMON_FILES | {'LICENSE-APACHE-2.0.txt'}
 
 
 def require(condition, message):
@@ -72,11 +74,15 @@ def select(repo, tag, run_id=None, commit=None, request=api):
     raise ValueError('No unexpired verified successful main build artifact. Build the required commit first; release never compiles.')
 
 
-# These files cannot affect the ESP32 binary or the web installer. A
+# These files cannot affect the ESP32 binary. Installer and distribution
+# documentation can be regenerated independently from the tag's source. A
 # release-only commit can be tagged even when the exact immutable build
 # predates the workflow change; all other source changes are rejected.
 RELEASE_ONLY = {'README.md', '.github/workflows/firmware.yml',
-                'scripts/promote-release.py', 'tests/test-promotion.py'}
+                'scripts/promote-release.py', 'tests/test-promotion.py',
+                'scripts/package-release.py', 'tests/test-release.py', 'tests/test-web-installer.py',
+                'NOTICE', 'LICENSES/Apache-2.0.txt', 'THIRD_PARTY_NOTICES.txt',
+                'web/index.html', 'web/installer.js'}
 
 
 def verify_target(build_commit, release_commit, repository=Path('.')):
@@ -87,7 +93,7 @@ def verify_target(build_commit, release_commit, repository=Path('.')):
                                    build_commit, release_commit, '--'], cwd=repository)
     paths = [p for p in raw.decode('utf-8').split('\0') if p]
     changed = [p for p in paths if p not in RELEASE_ONLY and not p.startswith('docs/')]
-    require(not changed, 'Release target differs from the verified build in firmware or installer inputs: '
+    require(not changed, 'Release target differs from the verified build in firmware inputs or project license: '
             + ', '.join(changed))
     return paths
 
@@ -96,10 +102,11 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
 
 
-def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_id, artifact_id, release_commit=None):
+def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_id, artifact_id, release_commit=None, release_source=None):
     validate(repo, tag)
     require(SHA.fullmatch(commit), 'Invalid source commit')
     release_commit = release_commit or commit
+    release_source = release_source or source
     require(SHA.fullmatch(release_commit), 'Invalid release target SHA')
     require(DIGEST.fullmatch(archive_digest), 'Invalid artifact digest')
     require(re.fullmatch(r'[1-9]\d*', str(run_id)) and re.fullmatch(r'[1-9]\d*', str(artifact_id)),
@@ -109,20 +116,21 @@ def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_
 
     with zipfile.ZipFile(archive) as zip_file:
         entries = zip_file.infolist()
-        require(len(entries) == len(FILES) and {e.filename for e in entries} == FILES,
+        files = {e.filename for e in entries}
+        require(len(entries) == len(files) and files in (FILES, LEGACY_FILES),
                 'Unexpected artifact contents')
         require(all(not e.is_dir() for e in entries), 'Unexpected artifact directory')
-        data = {name: zip_file.read(name) for name in FILES}
+        data = {name: zip_file.read(name) for name in files}
 
     checksums = {}
     for line in data['SHA256SUMS.txt'].decode('utf-8').splitlines():
         checksum, name = line.split('  ', 1)
-        require(name in FILES - {'SHA256SUMS.txt'} and name not in checksums,
+        require(name in files - {'SHA256SUMS.txt'} and name not in checksums,
                 'Unexpected or duplicate checksum entry')
         require(re.fullmatch(r'[0-9a-f]{64}', checksum) and digest(data[name]) == checksum,
                 f'Build file checksum mismatch: {name}')
         checksums[name] = checksum
-    require(set(checksums) == FILES - {'SHA256SUMS.txt'}, 'Incomplete build checksums')
+    require(set(checksums) == files - {'SHA256SUMS.txt'}, 'Incomplete build checksums')
     metadata = json.loads(data['firmware.json'])
     build_version = f'dev-{commit[:12]}'
     require(metadata.get('name') == 'SwitchWaker' and metadata.get('version') == build_version
@@ -138,13 +146,17 @@ def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_
     require(0 < len(app) <= 0x3f0000 and app[0] == 0xe9 and 0x10000 + len(app) <= len(image) <= 0x400000
             and image[0x1000] == 0xe9 and image[0x10000:0x10000 + len(app)] == app
             and image[0x9000:0x10000] == b'\xff' * 0x7000, 'Invalid ESP32 flash image')
-    for path, name in [('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE'), ('LICENSES/Apache-2.0.txt', 'LICENSE-APACHE-2.0.txt')]:
+    dependency = ('LICENSES/Apache-2.0.txt', 'LICENSE-APACHE-2.0.txt') if files == LEGACY_FILES else ('THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_NOTICES.txt')
+    for path, name in [('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE'), dependency]:
         require((source / path).read_bytes() == data[name], f'License/source mismatch: {name}')
-    notes = (source / 'docs/RELEASE_NOTES.md').read_text(encoding='utf-8')
+    require((release_source / 'LICENSE').read_bytes() == data['LICENSE'], 'Project license changed since build')
+    notes = (release_source / 'docs/RELEASE_NOTES.md').read_text(encoding='utf-8')
 
     dist.mkdir(parents=True)
-    for name in FILES - {'SHA256SUMS.txt', 'firmware.json', 'manifest.json', 'RELEASE_NOTES.md'}:
+    for name in ('SwitchWaker-app.bin', 'SwitchWaker-full.bin'):
         (dist / name).write_bytes(data[name])
+    for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt'):
+        shutil.copyfile(release_source / name, dist / name)
     metadata.update(version=tag[1:], build_version=build_version, release_commit=release_commit,
                     build_run_id=int(run_id), build_artifact_id=int(artifact_id), build_artifact_digest=archive_digest)
     manifest['version'] = tag[1:]
@@ -156,12 +168,12 @@ def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_
     (dist / 'RELEASE_NOTES.md').write_text(
         f'# SwitchWaker {tag}\n\n{notes}\n'
         f'**Exact build source:** [{commit}]({source_url})\n\n'
-        f'**Release tag source:** [{release_commit}]({release_url}). Any differences from the build source are release tooling or documentation only.\n\n'
+        f'**Release tag source:** [{release_commit}]({release_url}). Any differences from the build source are release tooling, installer assets, or documentation only.\n\n'
         f'**Original build:** [{build_version}]({run_url}). Both firmware binaries are unchanged; '
         f'the release version is distribution metadata.\n', encoding='utf-8')
     (dist / 'SHA256SUMS.txt').write_text(''.join(f'{digest(p.read_bytes())}  {p.name}\n'
         for p in sorted(dist.iterdir()) if p.is_file()), encoding='utf-8')
-    shutil.copytree(source / 'web', site)
+    shutil.copytree(release_source / 'web', site)
     shutil.copytree(dist, site / 'firmware' / tag)
     shutil.copyfile(dist / 'firmware.json', site / 'firmware.json')
     (site / '.nojekyll').touch()
@@ -185,6 +197,7 @@ def main():
     choose.add_argument('--run-id')
     choose.add_argument('--commit')
     package.add_argument('--release-commit', required=True)
+    package.add_argument('--release-source', type=Path, required=True)
     for name in ('archive', 'source', 'dist', 'site'):
         package.add_argument('--' + name, type=Path, required=True)
     for name in ('archive-digest', 'commit', 'run-id', 'artifact-id'):

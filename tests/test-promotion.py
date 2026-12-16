@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as directory:
     git('add', '-A')
     git('commit', '-qm', 'firmware removed')
     rejects(lambda: promotion.verify_target(build_sha, git('rev-parse', 'HEAD'), repo),
-            'firmware or installer inputs: SwitchWaker.ino')
+            'firmware inputs or project license: SwitchWaker.ino')
 
 with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as directory:
             'firmware.json': json.dumps(metadata).encode(), 'manifest.json': json.dumps(manifest).encode(),
             'RELEASE_NOTES.md': b'Original build notes',
             'LICENSE': (ROOT / 'LICENSE').read_bytes(), 'NOTICE': (ROOT / 'NOTICE').read_bytes(),
-            'LICENSE-APACHE-2.0.txt': (ROOT / 'LICENSES/Apache-2.0.txt').read_bytes()}
+            'THIRD_PARTY_NOTICES.txt': (ROOT / 'THIRD_PARTY_NOTICES.txt').read_bytes()}
 
     def archive(files, suffix, checksums=None):
         path = tmp / f'{suffix}.zip'
@@ -141,11 +141,33 @@ with tempfile.TemporaryDirectory() as directory:
     assert json.loads((version_dir / 'manifest.json').read_text())['version'] == '1.2.3'
     assert (site / 'firmware.json').read_bytes() == (dist / 'firmware.json').read_bytes()
     assert (site / 'index.html').read_bytes() == (ROOT / 'web/index.html').read_bytes()
+    assert (dist / 'THIRD_PARTY_NOTICES.txt').read_bytes() == data['THIRD_PARTY_NOTICES.txt']
+    assert not (dist / 'LICENSE-APACHE-2.0.txt').exists()
     assert (site / '.nojekyll').is_file()
     assert f'/actions/runs/{RUN}' in (dist / 'RELEASE_NOTES.md').read_text()
     for line in (dist / 'SHA256SUMS.txt').read_text().splitlines():
         expected, name = line.split('  ')
         assert hashlib.sha256((dist / name).read_bytes()).hexdigest() == expected
+    # Promote an artifact produced by the previous packager without
+    # exposing its obsolete project-license asset or website.
+    legacy_source = tmp / 'legacy-source'
+    (legacy_source / 'LICENSES').mkdir(parents=True)
+    (legacy_source / 'LICENSE').write_bytes(data['LICENSE'])
+    (legacy_source / 'NOTICE').write_bytes(b'old attribution')
+    (legacy_source / 'LICENSES/Apache-2.0.txt').write_bytes(b'old license file')
+    legacy_data = dict(data)
+    legacy_data.pop('THIRD_PARTY_NOTICES.txt')
+    legacy_data['NOTICE'] = b'old attribution'
+    legacy_data['LICENSE-APACHE-2.0.txt'] = b'old license file'
+    legacy, legacy_digest = archive(legacy_data, 'legacy')
+    legacy_dist, legacy_site = promote(legacy, legacy_digest, 'legacy', source=legacy_source, release_source=ROOT)
+    assert (legacy_dist / 'SwitchWaker-app.bin').read_bytes() == app
+    assert (legacy_dist / 'SwitchWaker-full.bin').read_bytes() == bytes(image)
+    assert not (legacy_dist / 'LICENSE-APACHE-2.0.txt').exists()
+    assert (legacy_dist / 'NOTICE').read_bytes() == data['NOTICE']
+    assert (legacy_dist / 'THIRD_PARTY_NOTICES.txt').read_bytes() == data['THIRD_PARTY_NOTICES.txt']
+    assert (legacy_site / 'web' / 'index.html').exists() is False
+    assert (legacy_site / 'index.html').read_bytes() == (ROOT / 'web/index.html').read_bytes()
     assert path.read_bytes() == original_zip
     rejects(lambda: promote(path, 'sha256:' + '0' * 64, 'bad-archive'), 'archive checksum mismatch')
 

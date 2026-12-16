@@ -54,7 +54,7 @@ def package(build, merged, dist, site, version, repository, commit):
         'new_install_prompt_erase': True, 'builds': [{'chipFamily': 'ESP32',
         'parts': [{'path': 'SwitchWaker-full.bin', 'offset': 0}]}]})
     for source, name in [('LICENSE', 'LICENSE'), ('NOTICE', 'NOTICE'),
-                         ('LICENSES/Apache-2.0.txt', 'LICENSE-APACHE-2.0.txt')]:
+                         ('THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_NOTICES.txt')]:
         shutil.copyfile(ROOT / source, dist / name)
     source_url = f'https://github.com/{repository}/tree/{commit}'
     notes = (ROOT / 'docs/RELEASE_NOTES.md').read_text(encoding='utf-8')

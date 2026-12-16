@@ -141,8 +141,9 @@ jobs:
           ARTIFACT_ID: ${{ steps.select.outputs.artifact_id }}
           ARTIFACT_DIGEST: ${{ steps.select.outputs.artifact_digest }}
         run: |
+          node --check web/installer.js
           python3 scripts/promote-release.py package --archive build-artifact.zip --archive-digest "$ARTIFACT_DIGEST" \
-            --source build-source --dist dist --site site --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --source build-source --release-source . --dist dist --site site --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
             --commit "$COMMIT" --release-commit "$RELEASE_COMMIT" --run-id "$BUILD_RUN_ID" --artifact-id "$ARTIFACT_ID"
           (cd dist && sha256sum --check SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
@@ -175,7 +176,7 @@ jobs:
           (cd dist && sha256sum --check SHA256SUMS.txt)
           # Create a missing tag at the verified current main commit. The
           # built-in token cannot tag older workflow revisions. Build source
-          # is separately recorded and any firmware/installer changes rejected.
+          # is separately recorded and any firmware/project-license changes rejected.
           remote="https://github.com/$GITHUB_REPOSITORY.git"
           if refs=$(git ls-remote --exit-code "$remote" "refs/tags/$TAG" "refs/tags/$TAG^{}"); then
             :
