@@ -6,49 +6,63 @@ on:
     paths-ignore:
       - 'README.md'
       - 'docs/**'
+      - 'scripts/promote-release.py'
+      - 'tests/test-promotion.py'
   pull_request:
     branches: [main]
     paths-ignore:
       - 'README.md'
       - 'docs/**'
+      - 'scripts/promote-release.py'
+      - 'tests/test-promotion.py'
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Build firmware or publish a previously successful build
+        type: choice
+        options: [build, release]
+        default: build
+        required: true
+      version:
+        description: Release tag, e.g. v1.0.2 (release only)
+        type: string
+        required: false
+      build_run_id:
+        description: Successful main build run ID (release only)
+        type: string
+        required: false
 
 permissions:
   contents: read
 
+# Serialize publications without delaying ordinary builds.
+concurrency:
+  group: ${{ (startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')) && 'switchwaker-publication' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: "!startsWith(github.ref, 'refs/tags/') && (github.event_name != 'workflow_dispatch' || inputs.operation == 'build')"
     runs-on: ubuntu-latest
-    outputs:
-      stable: ${{ steps.version.outputs.stable }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Determine version and verify tag
+      - name: Determine immutable build version
         id: version
         shell: bash
         run: |
           set -euo pipefail
           commit=$(git rev-parse HEAD)
           version="dev-${commit:0:12}"
-          stable=false
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            tag=${GITHUB_REF#refs/tags/}
-            if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-              echo 'Only stable vMAJOR.MINOR.PATCH tags are supported.' >&2; exit 1
-            fi
-            git merge-base --is-ancestor HEAD origin/main
-            version=${tag#v}
-            stable=true
-          fi
-          printf 'version=%s\nstable=%s\ncommit=%s\n' "$version" "$stable" "$commit" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\ncommit=%s\n' "$version" "$commit" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$version" > version.txt
       - name: Host regression and packaging tests
         run: |
           bash tests/run.sh
           python3 tests/test-release.py
+          python3 tests/test-promotion.py
           node --check web/installer.js
       - name: Build original ESP32 firmware
         run: |
@@ -66,32 +80,115 @@ jobs:
           name: SwitchWaker-ESP32
           path: dist/
           if-no-files-found: error
+
+  prepare-release:
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'release')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      commit: ${{ steps.select.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test release promotion without compiling firmware
+        run: python3 tests/test-promotion.py
+      - name: Select successful build
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RUN_ID: ${{ inputs.build_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            selection=$(python3 scripts/promote-release.py select --repo "$GITHUB_REPOSITORY" \
+              --tag "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)")
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Manual releases must run from main.' >&2; exit 1; }
+            selection=$(python3 scripts/promote-release.py select --repo "$GITHUB_REPOSITORY" \
+              --tag "$INPUT_VERSION" --run-id "$INPUT_RUN_ID")
+          fi
+          commit=$(jq -er .commit <<< "$selection")
+          git merge-base --is-ancestor "$commit" origin/main
+          jq -r 'to_entries[] | "\(.key)=\(.value)"' <<< "$selection" >> "$GITHUB_OUTPUT"
+      - name: Retrieve exact original build archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.select.outputs.artifact_id }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > build-artifact.zip
+      - name: Check out source corresponding to the build
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.select.outputs.commit }}
+          path: build-source
+          persist-credentials: false
+      - name: Promote verified binaries and generate release metadata
+        env:
+          TAG: ${{ steps.select.outputs.tag }}
+          COMMIT: ${{ steps.select.outputs.commit }}
+          BUILD_RUN_ID: ${{ steps.select.outputs.run_id }}
+          ARTIFACT_ID: ${{ steps.select.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ steps.select.outputs.artifact_digest }}
+        run: |
+          python3 scripts/promote-release.py package --archive build-artifact.zip --archive-digest "$ARTIFACT_DIGEST" \
+            --source build-source --dist dist --site site --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --commit "$COMMIT" --run-id "$BUILD_RUN_ID" --artifact-id "$ARTIFACT_ID"
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwitchWaker-release
+          path: dist/
+          if-no-files-found: error
       - uses: actions/upload-pages-artifact@v3
-        if: steps.version.outputs.stable == 'true'
         with:
           path: site/
 
   release:
-    if: needs.build.outputs.stable == 'true'
-    needs: build
+    needs: prepare-release
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: SwitchWaker-ESP32
+          name: SwitchWaker-release
           path: dist/
       - name: Publish stable release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          COMMIT: ${{ needs.prepare-release.outputs.commit }}
+        shell: bash
         run: |
+          set -euo pipefail
           (cd dist && sha256sum --check SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file dist/RELEASE_NOTES.md --title "SwitchWaker $GITHUB_REF_NAME"
+          # Check the precise tag ref, including annotated tags. Create a
+          # missing tag at the tested commit, never at the workflow HEAD.
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          if refs=$(git ls-remote --exit-code "$remote" "refs/tags/$TAG" "refs/tags/$TAG^{}"); then
+            :
+          else
+            status=$?
+            [[ "$status" == 2 ]] || { echo "Could not query tag ref." >&2; exit "$status"; }
+            # GitHub refuses creation if the tag already exists.
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" > /dev/null
+            refs=$(git ls-remote --exit-code "$remote" "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          fi
+          target=$(awk '$2 ~ /\^\{\}$/ {print $1}' <<< "$refs")
+          if [[ -z "$target" ]]; then
+            target=$(awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}' <<< "$refs")
+          fi
+          [[ "$target" == "$COMMIT" ]] || { echo 'Tag points to a different commit; refusing publication.' >&2; exit 1; }
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file dist/RELEASE_NOTES.md --title "SwitchWaker $TAG"
 
   pages:
-    if: needs.build.outputs.stable == 'true'
-    needs: [build, release]
+    needs: [prepare-release, release]
     runs-on: ubuntu-latest
     permissions:
       pages: write
