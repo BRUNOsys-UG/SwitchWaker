@@ -90,6 +90,7 @@ jobs:
     outputs:
       tag: ${{ steps.select.outputs.tag }}
       commit: ${{ steps.select.outputs.commit }}
+      release_commit: ${{ steps.select.outputs.release_commit }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,7 +117,10 @@ jobs:
           fi
           commit=$(jq -er .commit <<< "$selection")
           git merge-base --is-ancestor "$commit" origin/main
+          release_commit=$(git rev-parse HEAD)
+          python3 scripts/promote-release.py verify-target --build-commit "$commit" --release-commit "$release_commit"
           jq -r 'to_entries[] | "\(.key)=\(.value)"' <<< "$selection" >> "$GITHUB_OUTPUT"
+          printf 'release_commit=%s\n' "$release_commit" >> "$GITHUB_OUTPUT"
       - name: Retrieve exact original build archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,13 +136,14 @@ jobs:
         env:
           TAG: ${{ steps.select.outputs.tag }}
           COMMIT: ${{ steps.select.outputs.commit }}
+          RELEASE_COMMIT: ${{ steps.select.outputs.release_commit }}
           BUILD_RUN_ID: ${{ steps.select.outputs.run_id }}
           ARTIFACT_ID: ${{ steps.select.outputs.artifact_id }}
           ARTIFACT_DIGEST: ${{ steps.select.outputs.artifact_digest }}
         run: |
           python3 scripts/promote-release.py package --archive build-artifact.zip --archive-digest "$ARTIFACT_DIGEST" \
             --source build-source --dist dist --site site --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
-            --commit "$COMMIT" --run-id "$BUILD_RUN_ID" --artifact-id "$ARTIFACT_ID"
+            --commit "$COMMIT" --release-commit "$RELEASE_COMMIT" --run-id "$BUILD_RUN_ID" --artifact-id "$ARTIFACT_ID"
           (cd dist && sha256sum --check SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
@@ -163,28 +168,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
-          COMMIT: ${{ needs.prepare-release.outputs.commit }}
+          RELEASE_COMMIT: ${{ needs.prepare-release.outputs.release_commit }}
         shell: bash
         run: |
           set -euo pipefail
           (cd dist && sha256sum --check SHA256SUMS.txt)
-          # Check the precise tag ref, including annotated tags. Create a
-          # missing tag at the tested commit, never at the workflow HEAD.
+          # Create a missing tag at the verified current main commit. The
+          # built-in token cannot tag older workflow revisions. Build source
+          # is separately recorded and any firmware/installer changes rejected.
           remote="https://github.com/$GITHUB_REPOSITORY.git"
           if refs=$(git ls-remote --exit-code "$remote" "refs/tags/$TAG" "refs/tags/$TAG^{}"); then
             :
           else
             status=$?
             [[ "$status" == 2 ]] || { echo "Could not query tag ref." >&2; exit "$status"; }
+            current_main=$(git ls-remote --exit-code "$remote" refs/heads/main | cut -f1)
+            [[ "$current_main" == "$RELEASE_COMMIT" ]] || { echo 'main advanced after release selection; dispatch again.' >&2; exit 1; }
             # GitHub refuses creation if the tag already exists.
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" > /dev/null
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$RELEASE_COMMIT" > /dev/null
             refs=$(git ls-remote --exit-code "$remote" "refs/tags/$TAG" "refs/tags/$TAG^{}")
           fi
           target=$(awk '$2 ~ /\^\{\}$/ {print $1}' <<< "$refs")
           if [[ -z "$target" ]]; then
             target=$(awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}' <<< "$refs")
           fi
-          [[ "$target" == "$COMMIT" ]] || { echo 'Tag points to a different commit; refusing publication.' >&2; exit 1; }
+          [[ "$target" == "$RELEASE_COMMIT" ]] || { echo 'Tag points to a different commit; refusing publication.' >&2; exit 1; }
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file dist/RELEASE_NOTES.md --title "SwitchWaker $TAG"
 
   pages:

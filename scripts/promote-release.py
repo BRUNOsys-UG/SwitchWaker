@@ -72,13 +72,35 @@ def select(repo, tag, run_id=None, commit=None, request=api):
     raise ValueError('No unexpired verified successful main build artifact. Build the required commit first; release never compiles.')
 
 
+# These files cannot affect the ESP32 binary or the web installer. A
+# release-only commit can be tagged even when the exact immutable build
+# predates the workflow change; all other source changes are rejected.
+RELEASE_ONLY = {'README.md', '.github/workflows/firmware.yml',
+                'scripts/promote-release.py', 'tests/test-promotion.py'}
+
+
+def verify_target(build_commit, release_commit, repository=Path('.')):
+    require(SHA.fullmatch(build_commit) and SHA.fullmatch(release_commit), 'Invalid release target SHA')
+    subprocess.run(['git', 'merge-base', '--is-ancestor', build_commit, release_commit],
+                   cwd=repository, check=True)
+    raw = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', '-z',
+                                   build_commit, release_commit, '--'], cwd=repository)
+    paths = [p for p in raw.decode('utf-8').split('\0') if p]
+    changed = [p for p in paths if p not in RELEASE_ONLY and not p.startswith('docs/')]
+    require(not changed, 'Release target differs from the verified build in firmware or installer inputs: '
+            + ', '.join(changed))
+    return paths
+
+
 def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
 
 
-def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_id, artifact_id):
+def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_id, artifact_id, release_commit=None):
     validate(repo, tag)
     require(SHA.fullmatch(commit), 'Invalid source commit')
+    release_commit = release_commit or commit
+    require(SHA.fullmatch(release_commit), 'Invalid release target SHA')
     require(DIGEST.fullmatch(archive_digest), 'Invalid artifact digest')
     require(re.fullmatch(r'[1-9]\d*', str(run_id)) and re.fullmatch(r'[1-9]\d*', str(artifact_id)),
             'Invalid build provenance')
@@ -123,16 +145,18 @@ def promote(archive, archive_digest, source, dist, site, repo, tag, commit, run_
     dist.mkdir(parents=True)
     for name in FILES - {'SHA256SUMS.txt', 'firmware.json', 'manifest.json', 'RELEASE_NOTES.md'}:
         (dist / name).write_bytes(data[name])
-    metadata.update(version=tag[1:], build_version=build_version,
+    metadata.update(version=tag[1:], build_version=build_version, release_commit=release_commit,
                     build_run_id=int(run_id), build_artifact_id=int(artifact_id), build_artifact_digest=archive_digest)
     manifest['version'] = tag[1:]
     write_json(dist / 'firmware.json', metadata)
     write_json(dist / 'manifest.json', manifest)
     source_url = f'https://github.com/{repo}/tree/{commit}'
     run_url = f'https://github.com/{repo}/actions/runs/{run_id}'
+    release_url = f'https://github.com/{repo}/tree/{release_commit}'
     (dist / 'RELEASE_NOTES.md').write_text(
         f'# SwitchWaker {tag}\n\n{notes}\n'
         f'**Exact build source:** [{commit}]({source_url})\n\n'
+        f'**Release tag source:** [{release_commit}]({release_url}). Any differences from the build source are release tooling or documentation only.\n\n'
         f'**Original build:** [{build_version}]({run_url}). Both firmware binaries are unchanged; '
         f'the release version is distribution metadata.\n', encoding='utf-8')
     (dist / 'SHA256SUMS.txt').write_text(''.join(f'{digest(p.read_bytes())}  {p.name}\n'
@@ -151,11 +175,16 @@ def main():
     sub = parser.add_subparsers(dest='operation', required=True)
     choose = sub.add_parser('select')
     package = sub.add_parser('package')
+    target = sub.add_parser('verify-target')
+    target.add_argument('--build-commit', required=True)
+    target.add_argument('--release-commit', required=True)
+    target.add_argument('--repository', type=Path, default=Path('.'))
     for command in (choose, package):
         command.add_argument('--repo', required=True)
         command.add_argument('--tag', required=True)
     choose.add_argument('--run-id')
     choose.add_argument('--commit')
+    package.add_argument('--release-commit', required=True)
     for name in ('archive', 'source', 'dist', 'site'):
         package.add_argument('--' + name, type=Path, required=True)
     for name in ('archive-digest', 'commit', 'run-id', 'artifact-id'):
@@ -165,6 +194,8 @@ def main():
     try:
         if operation == 'select':
             print(json.dumps(select(**args)))
+        elif operation == 'verify-target':
+            print('Verified release-only changes: ' + ', '.join(verify_target(**args)))
         else:
             promote(**args)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:

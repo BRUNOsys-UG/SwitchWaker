@@ -11,7 +11,7 @@ The Firmware workflow has two independent modes:
 2. Open **Actions → Firmware → Run workflow**, select branch `main` and operation `release`.
 3. Supply the desired tag (e.g. `v1.0.2`) and build run ID. Run the workflow.
 
-The release creates the tag at the selected build's exact commit, not at the current workflow commit. No manual tag is necessary. A manually pushed stable version tag on a commit containing the promotion workflow also promotes an existing successful build of exactly that commit. For an older commit containing the legacy build-on-tag workflow, use the manual release operation instead.
+No manual tag is necessary. For a manually dispatched release, the tag points to current `main` only if its tree differs from the selected build exclusively in documentation or release tooling; any firmware, installer, license, or other source change is rejected. This avoids GitHub's built-in token restriction on tagging an older workflow revision. The installer and release metadata always record the exact build source and original run separately from the release tag commit. A manually pushed stable version tag on a commit containing the promotion workflow promotes an existing successful build of exactly that commit. For an older commit containing the legacy build-on-tag workflow, use the manual release operation instead.
 
 If the matching artifact is missing, expired, failed, or from the wrong commit, the release fails explicitly. It does not silently rebuild or choose a different commit. Run a build manually if needed and then select the successful run for release.
 

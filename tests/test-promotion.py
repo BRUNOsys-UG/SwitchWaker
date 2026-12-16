@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +64,37 @@ rejects(lambda: promotion.select(REPO, '1.2.3', run_id=str(RUN), request=fake())
 rejects(lambda: promotion.select(REPO, TAG, run_id='not-a-run', request=fake()), 'Invalid build run ID')
 
 with tempfile.TemporaryDirectory() as directory:
+    repo = Path(directory)
+
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(repo), *args], text=True,
+                                       stderr=subprocess.DEVNULL).strip()
+
+    git('init', '-q')
+    git('config', 'user.name', 'Test')
+    git('config', 'user.email', 'test@example.invalid')
+    (repo / 'SwitchWaker.ino').write_text('firmware')
+    (repo / 'docs').mkdir()
+    (repo / '.github/workflows').mkdir(parents=True)
+    (repo / '.github/workflows/firmware.yml').write_text('old workflow')
+    git('add', '.')
+    git('commit', '-qm', 'build')
+    build_sha = git('rev-parse', 'HEAD')
+    (repo / '.github/workflows/firmware.yml').write_text('release-only workflow')
+    (repo / 'docs/RELEASING.md').write_text('documentation')
+    git('add', '.')
+    git('commit', '-qm', 'release tooling')
+    release_sha = git('rev-parse', 'HEAD')
+    assert set(promotion.verify_target(build_sha, release_sha, repo)) == {
+        '.github/workflows/firmware.yml', 'docs/RELEASING.md'}
+    assert promotion.verify_target(build_sha, build_sha, repo) == []
+    (repo / 'SwitchWaker.ino').rename(repo / 'docs/hidden.ino')
+    git('add', '-A')
+    git('commit', '-qm', 'firmware removed')
+    rejects(lambda: promotion.verify_target(build_sha, git('rev-parse', 'HEAD'), repo),
+            'firmware or installer inputs: SwitchWaker.ino')
+
+with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
     app = b'\xe9' + b'A' * 8191
     image = bytearray(b'\xff' * (0x10000 + len(app)))
@@ -97,7 +129,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     path, checksum = archive(data, 'valid')
     original_zip = path.read_bytes()
-    dist, site = promote(path, checksum, 'valid')
+    dist, site = promote(path, checksum, 'valid', release_commit='b' * 40)
     version_dir = site / 'firmware' / TAG
     for name in ('SwitchWaker-app.bin', 'SwitchWaker-full.bin'):
         assert (dist / name).read_bytes() == data[name] == (version_dir / name).read_bytes()
@@ -105,6 +137,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert released['version'] == '1.2.3' and released['build_version'] == metadata['version']
     assert released['build_run_id'] == RUN and released['build_artifact_id'] == ARTIFACT
     assert released['commit'] == COMMIT and released['build_artifact_digest'] == checksum
+    assert released['release_commit'] == 'b' * 40
     assert json.loads((version_dir / 'manifest.json').read_text())['version'] == '1.2.3'
     assert (site / 'firmware.json').read_bytes() == (dist / 'firmware.json').read_bytes()
     assert (site / 'index.html').read_bytes() == (ROOT / 'web/index.html').read_bytes()
